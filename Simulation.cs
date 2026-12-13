@@ -1,0 +1,742 @@
+using Microsoft.Xna.Framework;
+
+namespace AisType;
+
+internal enum Phase { Flight, Boss, Destruction, Victory, Defeat }
+internal enum PickupKind { Repair, Power, Drone, Spread, Energy, Weapon, Shield }
+internal enum ShotKind { Standard, Bolt, Wave, Mine, Homing, Shard }
+
+internal readonly record struct PlayerLoadout(
+    int Score, int Power, int Drones, bool Spread, float Health, float MaxHealth,
+    float Shield, int UnlockedWeapons)
+{
+    public PlayerLoadout RepairForNextMission() => this with { Health = Math.Min(MaxHealth, Health + 25) };
+
+    // The Nexus drains all equipment on entry: only the score survives
+    public PlayerLoadout StripForFinale() => new(Score, 1, 0, false, 100, 100, 0, 1);
+}
+
+internal sealed class Actor
+{
+    public Vector2 Position;
+    public Vector2 Velocity;
+    public float Health;
+    public float Timer;
+    public float AttackCooldown = 0.9f;
+    public float HitFlash;
+    public int Kind;
+    public float Radius;
+}
+
+internal sealed class Shot
+{
+    public Vector2 Position;
+    public Vector2 Velocity;
+    public float Damage = 12;
+    public float Radius;
+    public bool Friendly;
+    public ShotKind Kind;
+    public float Age;
+    public float WavePhase;
+}
+
+internal sealed class Pickup
+{
+    public Vector2 Position;
+    public PickupKind Kind;
+}
+
+internal sealed class Particle
+{
+    public Vector2 Position;
+    public Vector2 Velocity;
+    public Color Color;
+    public float Life;
+    public float MaxLife;
+    public float Size;
+}
+
+internal sealed partial class Simulation
+{
+    public const int Width = 960;
+    public const int Height = 540;
+    public const float FlightDuration = 120f;
+    public readonly List<Actor> Enemies = [];
+    public readonly List<Shot> Shots = [];
+    public readonly List<Pickup> Pickups = [];
+    public readonly List<Particle> Particles = [];
+    public readonly Random Random;
+    public readonly int LevelIndex;
+    public readonly Level Level;
+    public Vector2 Player = new(115, 270);
+    private Vector2 playerVelocity;
+    public float Health = 100;
+    public float MaxHealth = 100;
+    public float Shield;
+    public int UnlockedWeapons = 1;
+    public float Charge;
+    public int ChargedShots;
+    public float Invulnerable;
+    public int Power = 1;
+    public int Drones;
+    public bool Spread;
+    public int Score;
+    public float Time;
+    // Adaptive pressure rating: how much firepower the player has collected
+    public float Firepower => (Power - 1) * 0.5f + Drones * 0.35f + (Spread ? 0.4f : 0) + (UnlockedWeapons - 1) * 0.55f;
+    public Phase Phase = Phase.Flight;
+    public Actor? Boss;
+    public float BossMaxHealth;
+    public int Kills;
+    public float DestructionTime;
+    public float MissileCooldown { get; private set; }
+    public int MissileLaunches { get; private set; }
+    private float spawnTimer = 1.2f;
+    private float obstacleTimer = 5.5f;
+    private float cacheTimer = 30;
+    private float gateTimer = 20;
+    private int gateCount;
+    private int gearCount;
+    private float fireTimer;
+    private int spawnCount;
+    private int dropCount;
+    private int enemiesSinceDrop;
+    private float destructionBurst;
+
+    public Simulation(int levelIndex, int? seed = null)
+    {
+        LevelIndex = levelIndex;
+        Level = Levels.All[levelIndex];
+        Random = seed.HasValue ? new Random(seed.Value) : new Random();
+        // The finale offers more frequent gear caches so a few upgrades can be recovered
+        if (levelIndex == Levels.All.Length - 1) cacheTimer = 14;
+    }
+
+    public PlayerLoadout CaptureLoadout() =>
+        new(Score, Power, Drones, Spread, Health, MaxHealth, Shield, UnlockedWeapons);
+
+    public void RestoreLoadout(PlayerLoadout loadout)
+    {
+        Score = loadout.Score;
+        Power = loadout.Power;
+        Drones = loadout.Drones;
+        Spread = loadout.Spread;
+        Health = loadout.Health;
+        MaxHealth = loadout.MaxHealth;
+        Shield = loadout.Shield;
+        UnlockedWeapons = loadout.UnlockedWeapons;
+    }
+
+    public void Update(float dt, Vector2 movement, bool firing, bool charging = false, bool missiles = false)
+    {
+        if (Phase is Phase.Victory or Phase.Defeat) return;
+        dt = Math.Clamp(dt, 0, 0.05f);
+        Time += dt;
+        if (Phase == Phase.Destruction)
+        {
+            DestructionTime += dt;
+            destructionBurst -= dt;
+            if (destructionBurst <= 0 && Boss != null)
+            {
+                var offset = new Vector2(Random.Next(-115, 116), Random.Next(-115, 116));
+                Explode(Boss.Position + offset, Random.Next(2) == 0 ? Level.Accent : new Color(255, 170, 82), 18);
+                destructionBurst = 0.16f;
+            }
+            UpdateParticles(dt);
+            if (DestructionTime >= 3)
+            {
+                Boss = null;
+                Phase = Phase.Victory;
+            }
+            return;
+        }
+        Invulnerable = Math.Max(0, Invulnerable - dt);
+        if (movement.LengthSquared() > 1) movement.Normalize();
+        Vector2 previousPlayer = Player;
+        Player += movement * (240 * dt);
+        Player = Vector2.Clamp(Player, new Vector2(30, 66), new Vector2(905, 492));
+        playerVelocity = dt > 0 ? (Player - previousPlayer) / dt : Vector2.Zero;
+
+        MissileCooldown = Math.Max(0, MissileCooldown - dt);
+        // Second expansion found in the levels: homing rockets, launching with the main guns
+        if ((missiles || firing) && MissileCooldown <= 0 && UnlockedWeapons >= 4)
+        {
+            // Rockets always launch as one pair: two homing missiles at most
+            for (int side = -1; side <= 1; side += 2)
+                Shots.Add(new Shot
+                {
+                    Position = Player + new Vector2(10, side * 14),
+                    Velocity = new Vector2(260, side * 90),
+                    Damage = 4 + Power * 0.5f, Radius = 6, Friendly = true, Kind = ShotKind.Homing
+                });
+            MissileCooldown = 1.9f;
+            MissileLaunches++;
+        }
+
+        fireTimer -= dt;
+        if (firing && fireTimer <= 0)
+        {
+            FirePlayer();
+            fireTimer = Math.Max(0.09f, 0.18f - (Power - 1) * 0.015f);
+        }
+        if (charging)
+            Charge = Math.Min(2, Charge + dt);
+        else if (Charge > 0)
+        {
+            if (Charge >= 0.5f)
+            {
+                AddShot(Player + new Vector2(34, 0), new Vector2(480, 0),
+                    5 + Power * 1.5f + Charge * 4, true, 10 + Charge * 3);
+                ChargedShots++;
+            }
+            Charge = 0;
+        }
+
+        if (Phase == Phase.Flight)
+        {
+            spawnTimer -= dt;
+            if (spawnTimer <= 0)
+            {
+                SpawnWave();
+                // Stronger loadouts face denser waves; a bare ship gets the base cadence
+                spawnTimer = Math.Max(0.75f, 1.7f - LevelIndex * 0.05f - Time / FlightDuration * 0.15f - Firepower * 0.16f);
+            }
+            obstacleTimer -= dt;
+            if (obstacleTimer <= 0)
+            {
+                Enemies.Add(new Actor
+                {
+                    Position = new Vector2(1010, spawnCount % 2 == 0 ? 105 : 455),
+                    Velocity = new Vector2(-105, 0), Radius = 30,
+                    Health = 13 + LevelIndex, Kind = 4
+                });
+                obstacleTimer = Math.Max(5, 8 - LevelIndex * 0.35f);
+            }
+            cacheTimer -= dt;
+            if (cacheTimer <= 0)
+            {
+                SpawnEnemy(8, 1000, Random.Next(115, 435));
+                cacheTimer = LevelIndex == Levels.All.Length - 1 ? 22 : 45;
+            }
+            gateTimer -= dt;
+            if (gateTimer <= 0)
+            {
+                SpawnGate();
+                gateTimer = 26 - LevelIndex * 0.5f;
+            }
+            if (Time >= FlightDuration) StartBoss();
+        }
+        else if (Boss != null)
+        {
+            Boss.Timer += dt;
+            Boss.HitFlash = Math.Max(0, Boss.HitFlash - dt);
+            float horizontal = 790 + MathF.Sin(Boss.Timer * (0.6f + LevelIndex * 0.05f)) * (15 + LevelIndex * 2)
+                - BossLunge * (35 + LevelIndex * 4);
+            Boss.Position.X = MathHelper.Lerp(Boss.Position.X, horizontal, Math.Min(1, dt * 1.5f));
+            float patternY = 275 + MathF.Sin(Boss.Timer * (0.65f + LevelIndex * 0.06f)) * (38 + LevelIndex * 2)
+                + MathF.Sin(Boss.Timer * (1.3f + LevelIndex * 0.05f) + LevelIndex) * (8 + LevelIndex);
+            // The boss hunts the player's altitude, more aggressively once enraged
+            float hunt = BossEnraged ? 0.55f : 0.3f;
+            float desiredY = MathHelper.Lerp(patternY, Math.Clamp(Player.Y, 150, 400), hunt);
+            Boss.Position.Y = MathHelper.Lerp(Boss.Position.Y, desiredY, Math.Min(1, dt * 2.2f));
+            if (CollidesWithBoss(Player, 10))
+                HurtPlayer(30);
+            if (Phase == Phase.Defeat) return;
+            UpdateBossWeapons(dt);
+        }
+
+        for (int i = Enemies.Count - 1; i >= 0; i--)
+        {
+            Actor enemy = Enemies[i];
+            enemy.Timer += dt;
+            enemy.HitFlash = Math.Max(0, enemy.HitFlash - dt);
+            enemy.Position += enemy.Velocity * dt;
+            if (enemy.Kind == 1) enemy.Position.Y += MathF.Sin(enemy.Timer * 4) * 60 * dt;
+            if (enemy.Kind == 5 && enemy.Timer > 0.5f)
+                enemy.Position.Y += Math.Clamp(Player.Y - enemy.Position.Y, -85, 85) * dt;
+            if (enemy.Kind == 9 && enemy.Timer > 0.7f)
+            {
+                // Diver: locks on and rams the player
+                Vector2 toPlayer = Player - enemy.Position;
+                if (toPlayer.LengthSquared() > 1)
+                {
+                    toPlayer.Normalize();
+                    enemy.Velocity = Vector2.Lerp(enemy.Velocity, toPlayer * (250 + LevelIndex * 10), Math.Min(1, dt * 2.5f));
+                }
+            }
+            if (enemy.Kind == 11)
+            {
+                // Sniper: holds range on the right and tracks the player's altitude
+                if (enemy.Position.X < 780)
+                    enemy.Velocity.X = MathHelper.Lerp(enemy.Velocity.X, 0, Math.Min(1, dt * 3));
+                enemy.Position.Y += Math.Clamp(Player.Y - enemy.Position.Y, -70, 70) * dt;
+            }
+            if (enemy.Kind == 14)
+            {
+                // Signature enemy: each mission gets its own movement flavor
+                switch (LevelIndex % 5)
+                {
+                    case 0: enemy.Position.Y += MathF.Sin(enemy.Timer * 6) * 120 * dt; break;
+                    case 1:
+                        if (enemy.Position.X < 760) enemy.Velocity.X = MathHelper.Lerp(enemy.Velocity.X, 0, Math.Min(1, dt * 2));
+                        enemy.Position.Y += MathF.Cos(enemy.Timer * 2.4f) * 90 * dt;
+                        break;
+                    case 2:
+                        enemy.Position.Y += MathF.Sin(enemy.Timer * 3) * 150 * dt;
+                        enemy.Velocity.X = -150 + MathF.Cos(enemy.Timer * 3) * 110;
+                        break;
+                    case 3: enemy.Velocity.X = enemy.Timer % 1.6f < 0.9f ? -260 : -20; break;
+                    default: enemy.Position.Y += MathF.Sin(enemy.Timer * 1.4f) * 45 * dt; break;
+                }
+            }
+            if (Phase is Phase.Flight or Phase.Boss && enemy.Kind is not (4 or 8 or 9 or 12 or 13) &&
+                enemy.Position.X <= Width - 25 && enemy.Position.X > Player.X + 60)
+            {
+                enemy.AttackCooldown -= dt;
+                if (enemy.Timer >= 0.6f && enemy.AttackCooldown <= 0 && Shots.Count(s => !s.Friendly) < 24)
+                {
+                    FireEnemy(enemy);
+                    enemy.AttackCooldown = enemy.Kind switch
+                    {
+                        5 => 1.8f, 6 => 2.8f, 7 => 2.6f, 3 => 2.4f, 10 => 3f, 11 => 1.7f, 14 => 2.1f, _ => 2.2f
+                    } + LevelIndex * -0.03f;
+                }
+            }
+            if (Vector2.DistanceSquared(enemy.Position, Player) < MathF.Pow(enemy.Radius + 12, 2))
+            {
+                HurtPlayer(enemy.Kind is 12 or 13 ? 30 : 24);
+                Explode(enemy.Position, Level.Accent, 8);
+                Enemies.RemoveAt(i);
+            }
+            else if (enemy.Position.X < -60 || enemy.Position.Y < -80 || enemy.Position.Y > Height + 80)
+                Enemies.RemoveAt(i);
+            if (Phase == Phase.Defeat) return;
+        }
+
+        for (int i = Shots.Count - 1; i >= 0; i--)
+        {
+            Shot shot = Shots[i];
+            shot.Age += dt;
+            if (shot.Kind == ShotKind.Homing && shot.Age < (shot.Friendly ? 5 : 3))
+            {
+                Vector2? targetPosition = shot.Friendly ? FindMissileTarget(shot.Position) : Player;
+                if (targetPosition is Vector2 destination)
+                {
+                    Vector2 target = destination - shot.Position;
+                    if (target.LengthSquared() > 1)
+                    {
+                        target.Normalize();
+                        float speed = shot.Friendly ? 310 : 165;
+                        Vector2 steer = Vector2.Lerp(shot.Velocity, target * speed, Math.Min(1, dt * (shot.Friendly ? 3f : 1.5f)));
+                        if (steer.LengthSquared() > 1) { steer.Normalize(); shot.Velocity = steer * speed; }
+                    }
+                }
+            }
+            shot.Position += shot.Velocity * dt;
+            if (shot.Kind == ShotKind.Wave)
+                shot.Position += LaserOffset(shot, shot.Age) - LaserOffset(shot, shot.Age - dt);
+            bool remove = shot.Position.X < -40 || shot.Position.X > Width + 40 ||
+                          shot.Position.Y < 45 || shot.Position.Y > Height + 20 ||
+                          (shot.Kind == ShotKind.Homing && shot.Age > 6);
+            // Armed proximity mines detonate early when the player drifts close
+            if (!remove && !shot.Friendly && shot.Kind == ShotKind.Mine &&
+                (shot.Age >= 1.35f || (shot.Age > 0.35f && Vector2.DistanceSquared(shot.Position, Player) < 85 * 85)))
+            {
+                DetonateMine(shot.Position);
+                remove = true;
+            }
+            if (!remove && shot.Friendly)
+            {
+                for (int e = Enemies.Count - 1; e >= 0; e--)
+                {
+                    Actor enemy = Enemies[e];
+                    if (Vector2.DistanceSquared(shot.Position, enemy.Position) >= MathF.Pow(shot.Radius + enemy.Radius, 2)) continue;
+                    enemy.Health -= shot.Damage;
+                    enemy.HitFlash = 0.14f;
+                    remove = true;
+                    if (enemy.Health <= 0)
+                    {
+                        Score += 100 + LevelIndex * 25;
+                        Kills++;
+                        Explode(enemy.Position, Level.Accent, 10);
+                        if (enemy.Kind == 8)
+                        {
+                            Score += 1000;
+                            Pickups.Add(new Pickup
+                            {
+                                Position = enemy.Position,
+                                Kind = LevelIndex == Levels.All.Length - 1
+                                    ? new[] { PickupKind.Weapon, PickupKind.Power, PickupKind.Drone, PickupKind.Spread }[gearCount++ % 4]
+                                    : UnlockedWeapons < 4 ? PickupKind.Weapon : PickupKind.Shield
+                            });
+                        }
+                        else if (enemy.Kind == 13)
+                        {
+                            Score += 400;
+                        }
+                        else if (++enemiesSinceDrop >= 11)
+                        {
+                            enemiesSinceDrop = 0;
+                            // Only drop upgrades the player can still use; a maxed ship gets nothing
+                            if (NextUsefulDrop() is PickupKind usefulKind)
+                                Pickups.Add(new Pickup { Position = enemy.Position, Kind = usefulKind });
+                        }
+                        Enemies.RemoveAt(e);
+                    }
+                    break;
+                }
+                if (!remove && Boss != null && BossVulnerable && CollidesWithBoss(shot.Position, shot.Radius))
+                {
+                    Boss.Health -= shot.Damage;
+                    Boss.HitFlash = 0.1f;
+                    remove = true;
+                    if (Boss.Health <= 0)
+                    {
+                        Score += 5000 + LevelIndex * 1000;
+                        Explode(Boss.Position, Level.Accent, 60);
+                        Phase = Phase.Destruction;
+                    }
+                }
+            }
+            else if (!remove && !shot.Friendly && Vector2.DistanceSquared(shot.Position, Player) < MathF.Pow(shot.Radius + 10, 2))
+            {
+                HurtPlayer(shot.Damage);
+                remove = true;
+            }
+            if (remove) Shots.RemoveAt(i);
+            if (Phase == Phase.Destruction)
+            {
+                Shots.Clear();
+                return;
+            }
+            if (Phase == Phase.Defeat) return;
+        }
+
+        for (int i = Pickups.Count - 1; i >= 0; i--)
+        {
+            Pickup pickup = Pickups[i];
+            pickup.Position.X -= 85 * dt;
+            if (Vector2.DistanceSquared(pickup.Position, Player) < 27 * 27)
+            {
+                ApplyPickup(pickup.Kind);
+                Explode(pickup.Position, Color.White, 12);
+                Pickups.RemoveAt(i);
+            }
+            else if (pickup.Position.X < -30) Pickups.RemoveAt(i);
+        }
+        UpdateParticles(dt);
+    }
+
+    private Vector2? FindMissileTarget(Vector2 origin)
+    {
+        Vector2? result = null;
+        float nearest = float.MaxValue;
+        foreach (Actor enemy in Enemies)
+        {
+            if (enemy.Position.X < -40 || enemy.Position.X > Width + 40 || enemy.Health <= 0) continue;
+            float distance = Vector2.DistanceSquared(origin, enemy.Position);
+            if (distance < nearest) { nearest = distance; result = enemy.Position; }
+        }
+        if (Boss != null && Phase == Phase.Boss && Boss.Position.X <= Width + Boss.Radius && Boss.Health > 0)
+        {
+            float distance = Vector2.DistanceSquared(origin, Boss.Position);
+            if (distance < nearest) result = Boss.Position;
+        }
+        return result;
+    }
+
+    public static Vector2 LaserOffset(Shot shot, float age)
+    {
+        if (shot.Velocity.LengthSquared() < 1) return Vector2.Zero;
+        Vector2 direction = Vector2.Normalize(shot.Velocity);
+        Vector2 perpendicular = new(-direction.Y, direction.X);
+        float amplitude = shot.Kind == ShotKind.Wave ? 14 : 9;
+        return perpendicular * (amplitude * MathF.Sin(Math.Max(0, age) * 12 + shot.WavePhase));
+    }
+
+    private void UpdateParticles(float dt)
+    {
+        for (int i = Particles.Count - 1; i >= 0; i--)
+        {
+            Particle p = Particles[i];
+            p.Position += p.Velocity * dt;
+            p.Life -= dt;
+            if (p.Life <= 0) Particles.RemoveAt(i);
+        }
+    }
+
+    public void ApplyPickup(PickupKind kind)
+    {
+        switch (kind)
+        {
+            case PickupKind.Repair: Health = Math.Min(MaxHealth, Health + 28); break;
+            case PickupKind.Power: Power = Math.Min(3, Power + 1); break;
+            case PickupKind.Drone: Drones = Math.Min(3, Drones + 1); break;
+            case PickupKind.Spread: Spread = true; break;
+            case PickupKind.Energy:
+                float previousMax = MaxHealth;
+                MaxHealth = Math.Min(175, MaxHealth + 25);
+                Health = Math.Min(MaxHealth, Health + (MaxHealth - previousMax) + 10);
+                break;
+            case PickupKind.Weapon: UnlockedWeapons = Math.Min(4, UnlockedWeapons + 1); break;
+            case PickupKind.Shield: Shield = Math.Min(100, Shield + 35); break;
+        }
+    }
+
+    private PickupKind? NextUsefulDrop()
+    {
+        for (int i = 0; i < 7; i++)
+        {
+            var kind = (PickupKind)(dropCount++ % 7);
+            bool useful = kind switch
+            {
+                PickupKind.Repair => Health < MaxHealth - 1,
+                PickupKind.Power => Power < 3,
+                PickupKind.Drone => Drones < 3,
+                PickupKind.Spread => !Spread,
+                PickupKind.Energy => MaxHealth < 175,
+                PickupKind.Weapon => UnlockedWeapons < 4,
+                _ => Shield < 99
+            };
+            if (useful) return kind;
+        }
+        return null;
+    }
+
+    public static Vector2 DroneOffset(int index) => index switch
+    {
+        0 => new Vector2(-14, -31),
+        1 => new Vector2(-14, 31),
+        _ => new Vector2(-48, 0)
+    };
+
+    // Every collected weapon system fires together with the existing guns
+    private void FirePlayer()
+    {
+        // Base armament: classic straight bullets, one barrel per power level
+        for (int i = 0; i < Power; i++)
+            AddShot(Player + new Vector2(25, (i - (Power - 1) * 0.5f) * 11),
+                new Vector2(590, 0), 1.5f + Power * 0.3f, true, 4);
+        // Expansions found in the levels: first the blue laser, then the red one, then rockets
+        if (UnlockedWeapons >= 2)
+            for (int i = 0; i < UnlockedWeapons - 1 && i < 2; i++)
+                Shots.Add(new Shot
+                {
+                    Position = Player + new Vector2(25, 0), Velocity = new Vector2(760, 0),
+                    Damage = 0.9f + Power * 0.45f, Friendly = true, Radius = 7, Kind = ShotKind.Wave,
+                    WavePhase = i * MathF.PI
+                });
+        if (Spread)
+        {
+            AddShot(Player + new Vector2(18, -6), new Vector2(520, -135), 1, true, 3);
+            AddShot(Player + new Vector2(18, 6), new Vector2(520, 135), 1, true, 3);
+        }
+        for (int i = 0; i < Drones; i++)
+            AddShot(Player + DroneOffset(i), new Vector2(550, 0), 1, true, 3);
+    }
+
+    private void SpawnWave()
+    {
+        int wave = (spawnCount++ + LevelIndex * 3) % 11;
+        float y = Random.Next(135, 405);
+        switch (wave)
+        {
+            case 0:
+                for (int i = 0; i < 3; i++) SpawnEnemy(0, 1000 + i * 65, y + (i - 1) * 38);
+                break;
+            case 1:
+                SpawnEnemy(1, 1000, y - 55);
+                SpawnEnemy(1, 1080, y + 55);
+                SpawnEnemy(5, 1150, y);
+                break;
+            case 2:
+                SpawnEnemy(2, 1000, y);
+                SpawnEnemy(0, 1080, y - 70);
+                SpawnEnemy(0, 1080, y + 70);
+                break;
+            case 3:
+                for (int i = 0; i < 3; i++) SpawnEnemy(5, 1000 + i * 72, y + (i - 1) * 48);
+                break;
+            case 4:
+                SpawnEnemy(6, 1000, y - 65);
+                SpawnEnemy(6, 1100, y + 65);
+                break;
+            case 5:
+                SpawnEnemy(7, 1000, y);
+                SpawnEnemy(1, 1070, y - 85);
+                SpawnEnemy(1, 1070, y + 85);
+                break;
+            case 6:
+                for (int i = 0; i < 4; i++) SpawnEnemy(1, 1000 + i * 55, y + (i % 2 == 0 ? -55 : 55));
+                break;
+            case 7:
+                SpawnEnemy(3, 1000, y);
+                SpawnEnemy(2, 1100, y - 70);
+                SpawnEnemy(5, 1100, y + 70);
+                break;
+            case 8:
+                SpawnEnemy(9, 1000, y - 60);
+                SpawnEnemy(9, 1060, y + 60);
+                SpawnEnemy(0, 1130, y);
+                break;
+            case 9:
+                SpawnEnemy(10, 1000, y);
+                SpawnEnemy(1, 1080, y - 75);
+                SpawnEnemy(1, 1080, y + 75);
+                break;
+            default:
+                SpawnEnemy(11, 1000, 140);
+                SpawnEnemy(11, 1000, 400);
+                SpawnEnemy(5, 1100, y);
+                break;
+        }
+        // Late-mission pressure: an extra hunter joins every other wave, sooner for armed ships.
+        // The gear-stripped Nexus skips this until some firepower is recovered.
+        if ((Time > FlightDuration * 0.5f || LevelIndex >= 5 || Firepower >= 2.2f) && spawnCount % 2 == 0 &&
+            !(LevelIndex == Levels.All.Length - 1 && Firepower < 1.5f))
+            SpawnEnemy(Random.Next(3) == 0 ? 9 : Random.Next(2) == 0 ? 5 : 0, 1040 + Random.Next(120), Random.Next(100, 440));
+        // Every mission's signature enemy joins periodically
+        if (spawnCount % 5 == 2) SpawnEnemy(14, 1020, Random.Next(120, 420));
+    }
+
+    private void SpawnGate()
+    {
+        // A vertical wall with a two-segment opening: fly through it, blast a hole,
+        // or destroy the glowing lock when the opening is sealed
+        int gap = 1 + Random.Next(5);
+        bool locked = ++gateCount % 2 == 0;
+        float speed = 120 + LevelIndex * 5;
+        for (int i = 0; i < 8; i++)
+        {
+            if (i == gap || i == gap + 1) continue;
+            Enemies.Add(new Actor
+            {
+                Position = new Vector2(1020, 92 + i * 52),
+                Velocity = new Vector2(-speed, 0),
+                Radius = 26, Health = 30 + LevelIndex * 3, Kind = 12
+            });
+        }
+        if (locked)
+            Enemies.Add(new Actor
+            {
+                Position = new Vector2(1020, 92 + gap * 52 + 26),
+                Velocity = new Vector2(-speed, 0),
+                Radius = 24, Health = 12 + LevelIndex * 2, Kind = 13
+            });
+    }
+
+    private void SpawnEnemy(int kind, float x, float y)
+    {
+        float speed = kind switch { 3 => 125, 6 => 135, 7 => 110, 8 => 145, 5 => 205, 9 => 175, 10 => 95, 11 => 150, 14 => 150, _ => 160 + kind * 12 };
+        // Enemies toughen with the player's collected firepower; gear caches never do
+        float toughen = kind == 8 ? 0 : Firepower * (kind is 3 or 7 or 10 ? 1.1f : 0.55f);
+        float health = toughen + kind switch
+        {
+            3 or 7 or 8 => 7 + LevelIndex,
+            10 => 10 + LevelIndex,
+            9 => 2.5f + LevelIndex * 0.35f,
+            11 => 4 + LevelIndex * 0.5f,
+            14 => 5 + LevelIndex * 0.5f,
+            _ => 3 + LevelIndex * 0.5f
+        };
+        // The Nexus strips the player's gear, so its waves are softer to stay fair
+        if (LevelIndex == Levels.All.Length - 1 && kind != 8) health *= 0.55f;
+        Enemies.Add(new Actor
+        {
+            Position = new Vector2(x, Math.Clamp(y, 80, 465)),
+            Velocity = new Vector2(-speed - LevelIndex * 8, 0),
+            Radius = kind is 3 or 7 or 8 or 10 ? 23 : 15,
+            Health = health,
+            Kind = kind, AttackCooldown = 0.8f + (spawnCount % 3) * 0.18f + kind * 0.04f
+        });
+    }
+
+    private void FireEnemy(Actor enemy)
+    {
+        Vector2 muzzle = enemy.Position - new Vector2(enemy.Radius + 3, 0);
+        float speed = 180 + LevelIndex * 7;
+        float leadTime = Math.Min(0.7f, Vector2.Distance(muzzle, Player) / speed * 0.45f);
+        Vector2 lead = Vector2.Clamp(Player + playerVelocity * leadTime, new Vector2(30, 66), new Vector2(905, 492));
+        switch (enemy.Kind)
+        {
+            case 6:
+                LaunchMine(muzzle);
+                break;
+            case 3:
+            case 7:
+                for (int angle = -1; angle <= 1; angle++) Aim(muzzle, speed, angle * 0.2f, ShotKind.Bolt, enemy.Kind == 7 ? lead : null);
+                break;
+            case 2:
+                Aim(muzzle, speed + 20, -0.1f, ShotKind.Bolt, lead);
+                Aim(muzzle, speed + 20, 0.1f, ShotKind.Bolt, lead);
+                break;
+            case 10:
+                for (int angle = -2; angle <= 2; angle++) Aim(muzzle, speed, angle * 0.22f, ShotKind.Bolt, lead);
+                break;
+            case 11:
+                Aim(muzzle, speed + 110, 0, ShotKind.Bolt, lead);
+                break;
+            case 14:
+                // Signature enemy: a unique attack per mission family
+                switch (LevelIndex % 5)
+                {
+                    case 0:
+                        Aim(muzzle, speed + 40, -0.35f, ShotKind.Bolt, lead);
+                        Aim(muzzle, speed + 40, 0.35f, ShotKind.Bolt, lead);
+                        break;
+                    case 1: Ring(enemy.Position, 6, 140, enemy.Timer, ShotKind.Shard); break;
+                    case 2:
+                        LaunchMine(muzzle);
+                        Aim(muzzle, speed, 0, ShotKind.Bolt);
+                        break;
+                    case 3: Beam(muzzle, 300); break;
+                    default:
+                        for (int b = 0; b < 3; b++)
+                            Hostile(muzzle - new Vector2(b * 22, 0), new Vector2(-240, 0), ShotKind.Bolt);
+                        break;
+                }
+                break;
+            default:
+                Aim(muzzle, speed, 0, ShotKind.Bolt);
+                break;
+        }
+    }
+
+    private void StartBoss()
+    {
+        Phase = Phase.Boss;
+        // Open Telemetry is a colossus that traced every previous boss.
+        // Every boss gains reinforced armor against a heavily armed player.
+        bool finale = LevelIndex == Levels.All.Length - 1;
+        BossMaxHealth = (finale ? 1400 : 320 + LevelIndex * 70) + (int)(Firepower * 110);
+        Boss = new Actor { Position = new Vector2(1120, 270), Radius = finale ? 150 : 130, Health = BossMaxHealth };
+        Enemies.Clear();
+        Shots.RemoveAll(s => !s.Friendly);
+    }
+
+    private void AddShot(Vector2 position, Vector2 velocity, float damage, bool friendly, float radius, ShotKind kind = ShotKind.Standard) =>
+        Shots.Add(new Shot { Position = position, Velocity = velocity, Damage = damage, Friendly = friendly, Radius = radius, Kind = kind });
+
+    private void HurtPlayer(float amount)
+    {
+        if (Invulnerable > 0) return;
+        float absorbed = Math.Min(Shield, amount);
+        Shield -= absorbed;
+        amount -= absorbed;
+        Health = Math.Max(0, Health - amount);
+        Invulnerable = 0.85f;
+        Explode(Player, new Color(255, 177, 91), 16);
+        if (Health <= 0) Phase = Phase.Defeat;
+    }
+
+    private void Explode(Vector2 position, Color color, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            float angle = (float)Random.NextDouble() * MathHelper.TwoPi;
+            float speed = 25 + (float)Random.NextDouble() * 150;
+            float life = 0.25f + (float)Random.NextDouble() * 0.55f;
+            Particles.Add(new Particle { Position = position, Velocity = new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * speed, Color = color, Life = life, MaxLife = life, Size = Random.Next(2, 6) });
+        }
+    }
+}
