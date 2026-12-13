@@ -331,9 +331,11 @@ internal sealed class AisGame : Game
                 if (Pressed(keys, Keys.Escape) || Pressed(keys, Keys.P)) ChangeScreen(Screen.Playing);
                 break;
             case Screen.Deployment:
-                if (screenTime >= 17 || (screenTime > 10.5f && Pressed(keys, Keys.Enter)))
+                // The finale has no rescue: it plays the shorter Open Telemetry destruction scene
+                bool destroyed = Levels.IsFinale(levelIndex);
+                if (screenTime >= (destroyed ? 11 : 17) || (screenTime > (destroyed ? 4.5f : 10.5f) && Pressed(keys, Keys.Enter)))
                 {
-                    if (levelIndex == Levels.All.Length - 1)
+                    if (destroyed)
                     {
                         // The run is complete: clear the saved progress
                         if (!smokeTest) SaveGame.Clear();
@@ -889,13 +891,24 @@ internal sealed class AisGame : Game
                 float y = 161 + (i / 5) * 120;
                 float pulse = 0.6f + 0.4f * MathF.Sin(clock * 4 + i);
                 art.Box(x, y, 170, 86, Ink * 0.9f);
+                if (Levels.IsFinale(i))
+                {
+                    // Open Telemetry is no hostage: it is the captor, marked for destruction
+                    Color amber = Levels.All[i].Accent;
+                    art.Frame(x, y, 170, 86, amber * pulse, 2);
+                    azureIcons.Draw(batch, art, i, new Vector2(x + 85, y + 31), 36);
+                    DrawTargetLock(new Vector2(x + 85, y + 31), 24, new Color(255, 70, 80) * pulse);
+                    art.Text("THE CAPTOR", x + 85, y + 64, 1, new Color(255, 120, 132), true);
+                    art.Text(Levels.All[i].Resource, x + 85, y + 75, 1, amber, true);
+                    continue;
+                }
                 art.Frame(x, y, 170, 86, new Color(255, 93, 112) * pulse, 2);
                 azureIcons.Draw(batch, art, i, new Vector2(x + 85, y + 31), 36);
                 for (int bar = 0; bar < 4; bar++)
                     art.Box(x + 29 + bar * 36, y + 8, 3, 49, new Color(255, 110, 125) * 0.7f);
                 art.Text(Levels.All[i].Resource, x + 85, y + 64, 1, White, true);
             }
-            IntroCaption("HOSTILE FORCES HAVE IMPRISONED THE SERVICES.", "WITHOUT THEM, THE INTEGRATION PLATFORM CANNOT GROW.");
+            IntroCaption("OPEN TELEMETRY HAS IMPRISONED THE SERVICES.", "RESCUE THEM. THEN DESTROY THE CAPTOR.");
         }
         else
         {
@@ -926,9 +939,12 @@ internal sealed class AisGame : Game
         art.Box(155, 187, 650, 2, l.Accent * 0.45f);
         art.Text("OBJECTIVE", 155, 213, 2, Gold);
         art.Text(l.Brief, 155, 241, 2, White);
-        art.Text("RESCUE", 155, 285, 2, Gold);
+        bool finale = Levels.IsFinale(levelIndex);
+        art.Text(finale ? "DESTROY" : "RESCUE", 155, 285, 2, finale ? new Color(255, 110, 125) : Gold);
         art.Text(l.Resource, 155, 313, 3, l.Accent);
         azureIcons.Draw(batch, art, levelIndex, new Vector2(740, 300), 95);
+        if (finale)
+            DrawTargetLock(new Vector2(740, 300), 60, new Color(255, 70, 80) * (0.75f + 0.25f * MathF.Sin(clock * 6)));
         art.Text("BOSS: " + l.Boss, 155, 363, 2, Muted);
         if (levelIndex == Levels.All.Length - 1)
             art.Text("WARNING: THE NEXUS DRAINS ALL EQUIPMENT ON ENTRY", 155, 390, 1,
@@ -1277,9 +1293,104 @@ internal sealed class AisGame : Game
         art.Text("ESC TO RETURN TO TITLE", 480, 333, 2, Muted, true);
     }
 
+    private void DrawTargetLock(Vector2 center, float radius, Color color)
+    {
+        // Corner brackets around the target
+        float corner = radius * 0.38f;
+        for (int sx = -1; sx <= 1; sx += 2)
+            for (int sy = -1; sy <= 1; sy += 2)
+            {
+                var c = new Vector2(center.X + sx * radius, center.Y + sy * radius);
+                art.Line(c, c - new Vector2(sx * corner, 0), 2, color);
+                art.Line(c, c - new Vector2(0, sy * corner), 2, color);
+            }
+        // Crosshair ticks that stop short of the target itself
+        float inner = radius * 0.55f, outer = radius * 1.2f;
+        art.Line(center - new Vector2(outer, 0), center - new Vector2(inner, 0), 2, color);
+        art.Line(center + new Vector2(inner, 0), center + new Vector2(outer, 0), 2, color);
+        art.Line(center - new Vector2(0, outer), center - new Vector2(0, inner), 2, color);
+        art.Line(center + new Vector2(0, inner), center + new Vector2(0, outer), 2, color);
+    }
+
+    // Open Telemetry is the end boss: after the finale it is destroyed, not rescued
+    private void DrawTelemetryDestroyed(Level level, float t)
+    {
+        art.Box(0, 0, 960, 540, Ink * 0.7f);
+        art.Box(0, 0, 960, 42, Ink);
+        art.Box(0, 498, 960, 42, Ink);
+        Color red = new(255, 82, 96);
+        var center = new Vector2(480, 236);
+        const float lockTime = 2.4f;
+        if (t < lockTime)
+        {
+            float charge = t / lockTime;
+            float shake = charge * charge * 7;
+            var jitter = new Vector2(MathF.Sin(t * 47) * shake, MathF.Cos(t * 39) * shake);
+            art.Ellipse(center.X, center.Y, 105, 105, level.Accent * (0.08f + 0.1f * charge));
+            azureIcons.Draw(batch, art, levelIndex, center + jitter, 150);
+            // Red damage flicker as the core overloads
+            if ((int)(t * 14) % 3 == 0) art.Ellipse(center.X, center.Y, 70 * charge, 70 * charge, red * (0.25f * charge));
+            DrawTargetLock(center, MathHelper.Lerp(170, 98, Math.Min(1, charge * 1.6f)), red * (0.7f + 0.3f * MathF.Sin(t * 12)));
+            art.Text("TARGET LOCKED", 480, 66, 2, red, true);
+            art.Text(level.Resource, 480, 420, 3, level.Accent, true);
+            art.Text("CORE OVERLOAD", 480, 456, 2, Muted * (0.6f + 0.4f * MathF.Sin(t * 9)), true);
+            return;
+        }
+
+        float burst = Math.Clamp((t - lockTime) / 2.6f, 0, 1);
+        float eased = 1 - (1 - burst) * (1 - burst);
+        // Shockwave rings and the shattering icon
+        for (int i = 0; i < 3; i++)
+        {
+            float ring = Math.Clamp(eased * 1.4f - i * 0.2f, 0, 1);
+            art.Ellipse(center.X, center.Y, 60 + ring * 360, 40 + ring * 220, (i == 1 ? red : level.Accent) * (0.16f * (1 - ring)));
+        }
+        if (!azureIcons.DrawShards(batch, levelIndex, center, 150, eased))
+            art.Ellipse(center.X, center.Y, 75 * (1 - eased), 75 * (1 - eased), level.Accent);
+        for (int i = 0; i < 36; i++)
+        {
+            float angle = i * 2.39996f;
+            float speed = 160 + i * 37 % 260;
+            float age = t - lockTime;
+            var p = center + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * speed * eased + new Vector2(0, age * age * 22);
+            float s = 2 + i % 4;
+            art.Box(p.X - s / 2, p.Y - s / 2, s, s, (i % 3 == 0 ? red : i % 3 == 1 ? level.Accent : White) * (1 - burst * 0.8f));
+        }
+        // Dropped trace spans tumble out of the wreck
+        for (int i = 0; i < 7; i++)
+        {
+            float age = t - lockTime;
+            float x = 330 + i * 52 + MathF.Sin(i * 1.7f) * 20 * eased;
+            float y = 200 + i * 9 + age * age * (18 + i * 5);
+            if (y > 495) continue;
+            float width = 34 + i * 23 % 60;
+            float tilt = (i % 2 == 0 ? 1 : -1) * age * (0.12f + i * 0.03f);
+            var start = new Vector2(x, y);
+            art.Line(start, start + new Vector2(MathF.Cos(tilt), MathF.Sin(tilt)) * width, 6,
+                (i % 2 == 0 ? level.Accent : new Color(66, 92, 199)) * Math.Clamp(1.4f - age * 0.25f, 0, 0.85f));
+        }
+        float flash = 1 - Math.Clamp((t - lockTime) / 0.5f, 0, 1);
+        if (flash > 0) art.Box(0, 0, 960, 540, Color.White * (0.85f * flash));
+
+        if (t > 3.1f)
+        {
+            float pulse = 0.8f + 0.2f * MathF.Sin(clock * 5);
+            art.Text("OPEN TELEMETRY", 480, 64, 4, level.Accent * pulse, true);
+            art.Text("DESTROYED", 480, 108, 4, red * pulse, true);
+        }
+        if (t > 4.2f) art.Text("ALL SPANS DROPPED. ALL METRICS LOST. ALL LOGS PURGED.", 480, 396, 2, White, true);
+        if (t > 5.3f) art.Text("NOBODY IS WATCHING YOUR PLATFORM ANYMORE.", 480, 430, 2, Gold, true);
+        if (t > 4.5f) art.Text("ENTER TO CONTINUE", 480, 512, 1, Muted, true);
+    }
+
     private void DrawDeployment()
     {
         Level l = simulation.Level;
+        if (Levels.IsFinale(levelIndex))
+        {
+            DrawTelemetryDestroyed(l, screenTime);
+            return;
+        }
         if (screenTime < 3)
         {
             DrawExtraction(l, screenTime);
@@ -1307,7 +1418,7 @@ internal sealed class AisGame : Game
         int visible = DeploymentResourceCount(levelIndex, screenTime);
 
         Panel(50, 160, 860, 290, l.Accent);
-        art.Text($"INTEGRATION PLATFORM   {visible} / 10 RESOURCES", 75, 174, 1, Muted);
+        art.Text($"INTEGRATION PLATFORM   {visible} / {Levels.RescueCount} RESOURCES", 75, 174, 1, Muted);
         for (int i = 1; i < visible; i++)
         {
             Vector2 a = nodes[parent[i]], b = nodes[i];
@@ -1587,8 +1698,8 @@ internal sealed class AisGame : Game
     {
         Panel(120, 65, 720, 405, simulation.Level.Accent);
         art.Text("PLATFORM ONLINE", 480, 112, 4, White, true);
-        art.Text("ALL TEN RESOURCES RESCUED", 480, 175, 2, simulation.Level.Accent, true);
-        art.Text("OPEN TELEMETRY NOW WATCHES OVER YOUR PLATFORM.", 480, 226, 2, White, true);
+        art.Text("ALL NINE RESOURCES RESCUED", 480, 175, 2, simulation.Level.Accent, true);
+        art.Text("OPEN TELEMETRY IS DESTROYED. NO MORE TRACES.", 480, 226, 2, White, true);
         art.Text("THE MIGRATION IS COMPLETE. 200 OK.", 480, 255, 2, Muted, true);
         art.Text($"FINAL SCORE {simulation.Score:000000}", 480, 316, 2, Gold, true);
         art.Text("THANKS FOR PLAYING", 480, 376, 2, White, true);

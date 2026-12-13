@@ -8,7 +8,8 @@ internal static class SelfTest
     {
         Check(Levels.All.Length == 10, "ten missions");
         Check(Levels.All.Select(l => l.Resource).Distinct().Count() == 10, "unique resources");
-        for (int mission = 0; mission < Levels.All.Length; mission++)
+        Check(Levels.RescueCount == 9 && Levels.IsFinale(9) && !Levels.IsFinale(8), "open telemetry is destroyed, not rescued");
+        for (int mission = 0; mission < Levels.RescueCount; mission++)
         {
             Check(AisGame.DeploymentResourceCount(mission, 9.99f) == mission, "previous platform resources remain visible");
             Check(AisGame.DeploymentResourceCount(mission, 10) == mission + 1, "rescued resource joins platform");
