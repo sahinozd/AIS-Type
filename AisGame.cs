@@ -7,7 +7,7 @@ namespace AisType;
 
 internal enum Screen { Splash, Title, Intro, Briefing, Playing, Paused, Deployment, GameOver, Ending }
 
-internal sealed class AisGame : Game
+internal sealed partial class AisGame : Game
 {
     private readonly GraphicsDeviceManager graphics;
     private readonly bool smokeTest;
@@ -106,6 +106,7 @@ internal sealed class AisGame : Game
         backgrounds = new NebulaBackground(GraphicsDevice);
         bosses = new BossSprites(GraphicsDevice);
         azureIcons = new AzureIcons(GraphicsDevice);
+        LoadPostProcessing();
         try { audio = new GameAudio(); }
         catch (NoAudioHardwareException error)
         {
@@ -121,6 +122,7 @@ internal sealed class AisGame : Game
         backgrounds.Dispose();
         bosses.Dispose();
         azureIcons.Dispose();
+        UnloadPostProcessing();
         art.Dispose();
         canvas.Dispose();
         batch.Dispose();
@@ -176,6 +178,7 @@ internal sealed class AisGame : Game
         float dt = Math.Min((float)gameTime.ElapsedGameTime.TotalSeconds, 0.05f);
         clock += dt;
         screenTime += dt;
+        UpdateShake(dt);
         KeyboardState keys = Keyboard.GetState();
         if (smokeTest)
         {
@@ -323,6 +326,11 @@ internal sealed class AisGame : Game
                     if (simulation.BombDetonations > previousBombs) audio.Explosion();
                     if (previousPhase != Phase.Destruction && simulation.Phase == Phase.Destruction) audio.Victory();
                 }
+                // Screen shake: small on kills, stronger on hits, heavy while a boss breaks apart
+                if (simulation.Kills > previousKills) AddShake(1.6f);
+                if (simulation.BombDetonations > previousBombs) AddShake(3f);
+                if (simulation.Health < previousHealth || simulation.Shield < previousShield) AddShake(5f);
+                if (simulation.Phase == Phase.Destruction) AddShake(2.5f + 1.5f * MathF.Sin(simulation.DestructionTime * 9));
                 if (simulation.Phase == Phase.Boss && !warnedBoss) { audio?.SetBoss(true); if (!muted) audio?.Warning(); warnedBoss = true; screenTime = 0; }
                 if (simulation.Phase == Phase.Victory) { audio?.SetBoss(false); if (!muted) audio?.Victory(); ChangeScreen(Screen.Deployment); }
                 if (simulation.Phase == Phase.Defeat) { audio?.SetBoss(false); if (!muted) audio?.Warning(); ChangeScreen(Screen.GameOver); }
@@ -376,8 +384,7 @@ internal sealed class AisGame : Game
     {
         GraphicsDevice.SetRenderTarget(canvas);
         GraphicsDevice.Clear(Ink);
-        batch.Begin(samplerState: SamplerState.LinearClamp, blendState: BlendState.AlphaBlend,
-            transformMatrix: Matrix.CreateScale(2f, 2f, 1f));
+        BeginCanvas(BlendState.AlphaBlend);
         DrawBackground(simulation.Level, screen is Screen.Title or Screen.Ending ? clock * 0.5f : clock);
         switch (screen)
         {
@@ -392,6 +399,7 @@ internal sealed class AisGame : Game
             case Screen.Ending: DrawEnding(); break;
         }
         batch.End();
+        BuildBloom();
 
         GraphicsDevice.SetRenderTarget(null);
         GraphicsDevice.Clear(Color.Black);
@@ -399,11 +407,10 @@ internal sealed class AisGame : Game
         int height = GraphicsDevice.PresentationParameters.BackBufferHeight;
         float scale = Math.Min(width / (float)Simulation.Width, height / (float)Simulation.Height);
         var destination = new Rectangle((int)((width - Simulation.Width * scale) / 2), (int)((height - Simulation.Height * scale) / 2), (int)(Simulation.Width * scale), (int)(Simulation.Height * scale));
-        batch.Begin(samplerState: SamplerState.LinearClamp);
-        batch.Draw(canvas, destination, Color.White);
-        batch.End();
+        PresentCanvas(destination);
         base.Draw(gameTime);
     }
+
 
     private void DrawBackground(Level level, float time)
     {
@@ -1037,12 +1044,19 @@ internal sealed class AisGame : Game
             art.Ellipse(simulation.Player.X + 31, simulation.Player.Y, radius * 2, radius * 2, simulation.Level.Accent * 0.22f);
             art.Ellipse(simulation.Player.X + 31, simulation.Player.Y, radius, radius, White * 0.9f);
         }
+        // Explosion sparks add light instead of painting over the scene
+        batch.End();
+        BeginCanvas(BlendState.Additive);
         foreach (Particle particle in simulation.Particles)
         {
             float fade = Math.Clamp(particle.Life / particle.MaxLife, 0, 1);
-            art.Ellipse(particle.Position.X, particle.Position.Y, particle.Size * 2, particle.Size * 2, particle.Color * (fade * 0.18f));
-            art.Box(particle.Position.X, particle.Position.Y, particle.Size, particle.Size, particle.Color * fade);
+            art.Ellipse(particle.Position.X, particle.Position.Y, particle.Size * 2.6f, particle.Size * 2.6f, particle.Color * (fade * 0.22f));
+            art.Box(particle.Position.X - particle.Size / 2, particle.Position.Y - particle.Size / 2, particle.Size, particle.Size, particle.Color * fade);
+            art.Box(particle.Position.X - particle.Size / 4, particle.Position.Y - particle.Size / 4, particle.Size / 2, particle.Size / 2, Color.White * (fade * 0.7f));
         }
+        batch.End();
+        BeginCanvas(BlendState.AlphaBlend);
+        DrawVignette();
         DrawHud();
         if (levelIndex == 0 && simulation.Time >= 78 && simulation.Time < 84 && simulation.Phase == Phase.Flight)
         {
