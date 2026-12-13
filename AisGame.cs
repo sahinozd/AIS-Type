@@ -982,7 +982,7 @@ internal sealed partial class AisGame : Game
         foreach (Pickup pickup in simulation.Pickups) DrawPickup(pickup);
         foreach (Actor e in simulation.Enemies)
         {
-            bool warning = simulation.Phase == Phase.Flight && PixelArt.IsClassicCraft(e.Kind) && e.Kind != 9 &&
+            bool warning = simulation.Phase == Phase.Flight && PixelArt.IsClassicCraft(e.Kind) && Simulation.CanShoot(e) &&
                 e.Position.X <= Simulation.Width - 25 && e.Position.X > simulation.Player.X + 60 &&
                 e.Timer >= 0.6f && e.AttackCooldown < 0.35f;
             art.Enemy(e, simulation.Level.Accent, clock, warning);

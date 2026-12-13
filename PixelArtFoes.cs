@@ -10,7 +10,7 @@ internal sealed partial class PixelArt
     private static readonly Color Hazard = new(255, 172, 64);
 
     // The original fighter craft that share sprites, exhaust and hull highlights
-    public static bool IsClassicCraft(int kind) => kind is 0 or 1 or 2 or 3 or 5 or 6 or 7 or 9 or 10 or 11 or 14;
+    public static bool IsClassicCraft(int kind) => kind is 0 or 1 or 2 or 3 or 5 or 6 or 7 or 9 or 10 or 11 or 14 or (>= 17 and <= 21);
 
     private bool DrawModernHull(Actor e, Color accent, float time)
     {
@@ -23,11 +23,6 @@ internal sealed partial class PixelArt
             case 8: Cache(p, accent, time); return true;
             case 15:
             case 16: Turret(e, accent, time); return true;
-            case 17: Splitter(e, accent, time); return true;
-            case 18: Dart(e, accent, time); return true;
-            case 19: Serpent(e, accent, time); return true;
-            case 20: Bomber(e, accent, time); return true;
-            case 21: Lancer(e, accent, time); return true;
         }
         return false;
     }
@@ -127,95 +122,25 @@ internal sealed partial class PixelArt
         }
     }
 
-    private void Splitter(Actor e, Color accent, float time)
+    // Small effects on top of the sprite-based newer craft
+    public void CraftExtras(Actor e, Color accent, float time)
     {
         Vector2 p = e.Position;
-        Glow(p, 34, Additive(new Color(190, 110, 255), 0.25f));
-        float spin = time * 1.8f + e.Position.Y * 0.01f;
-        Color lobe = new(150, 96, 200);
-        for (int i = 0; i < 3; i++)
+        if (e.Kind == 21)
         {
-            float a = spin + i * MathHelper.TwoPi / 3;
-            Vector2 at = p + new Vector2(MathF.Cos(a), MathF.Sin(a)) * 13;
-            Tube(p, at, 6, Shade(lobe, 0.6f));
-            Sphere(at, 10, lobe);
-        }
-        Sphere(p, 9, new Color(60, 40, 80));
-        Glow(p, 8, Additive(accent, 0.9f));
-        Glow(p, 3, Additive(Color.White, 0.9f));
-        Exhaust(p + new Vector2(22, 0), 0.8f, time, e.Position.Y);
-    }
-
-    private void Dart(Actor e, Color accent, float time)
-    {
-        Vector2 p = e.Position;
-        Vector2 heading = e.Velocity.LengthSquared() > 1 ? Vector2.Normalize(e.Velocity) : -Vector2.UnitX;
-        Vector2 side = new(-heading.Y, heading.X);
-        GlowLine(p - heading * 26, p - heading * 4, 5, Additive(new Color(255, 120, 150), 0.6f));
-        Tube(p - heading * 10 + side * 7, p + heading * 9, 4, new Color(170, 80, 110));
-        Tube(p - heading * 10 - side * 7, p + heading * 9, 4, new Color(170, 80, 110));
-        Sphere(p, 6, new Color(210, 90, 120));
-        Glow(p + heading * 3, 3, Additive(Color.White, 0.9f));
-    }
-
-    private void Serpent(Actor e, Color accent, float time)
-    {
-        Vector2 p = e.Position;
-        bool head = e.Variant == 0;
-        float r = e.Radius;
-        Color shell = Color.Lerp(new Color(80, 170, 160), accent, 0.25f);
-        if (head)
-        {
-            Glow(p, r * 2.2f, Additive(shell, 0.3f));
-            float bite = MathF.Sin(time * 8) * 0.25f;
-            for (int jaw = -1; jaw <= 1; jaw += 2)
+            // The lancer's nose swells while the lance charges
+            float charge = e.Timer >= 0.6f ? 1 - Math.Clamp(e.AttackCooldown / 1.1f, 0, 1) : 0;
+            if (charge > 0)
             {
-                float a = MathF.PI + jaw * (0.45f + bite);
-                Tube(p, p + new Vector2(MathF.Cos(a), MathF.Sin(a)) * (r + 9), 5, new Color(210, 190, 140));
+                Vector2 nose = p - new Vector2(e.Radius * 1.3f, 0);
+                Glow(nose, 6 + charge * 18, Additive(new Color(255, 90, 90), 0.3f + charge * 0.6f));
+                Glow(nose, 3 + charge * 4, Additive(Color.White, charge));
             }
-            Sphere(p, r, Shade(shell, 1.1f));
-            Glow(p - new Vector2(5, 3), 5, Additive(new Color(255, 90, 80), 1));
-            Glow(p - new Vector2(5, 3), 2, Additive(Color.White, 1));
         }
-        else
-        {
-            Sphere(p, r, Shade(shell, 0.95f - e.Variant * 0.06f));
-            Tube(p - new Vector2(0, r * 0.9f), p + new Vector2(0, r * 0.9f), 4, new Color(210, 190, 140));
-            Glow(p, 3, Additive(accent, 0.7f));
-        }
-    }
-
-    private void Bomber(Actor e, Color accent, float time)
-    {
-        Vector2 p = e.Position;
-        Box(p.X - 28, p.Y + 14, 60, 6, Color.Black * 0.18f);
-        Exhaust(p + new Vector2(30, -3), 1.1f, time, p.Y);
-        Exhaust(p + new Vector2(30, 5), 1.1f, time, p.Y + 3);
-        Tube(new Vector2(p.X - 6, p.Y - 2), new Vector2(p.X + 22, p.Y - 16), 7, Gunmetal);
-        Tube(new Vector2(p.X - 6, p.Y + 2), new Vector2(p.X + 22, p.Y + 14), 7, Gunmetal);
-        Sphere(p, 30, 11, new Color(120, 118, 136));
-        Sphere(p + new Vector2(-12, -6), 10, 6, new Color(110, 220, 240), 1.2f);
-        bool blink = (int)(time * 4 + p.Y) % 2 == 0;
-        for (int i = 0; i < 3; i++)
-            Glow(p + new Vector2(-6 + i * 9, 8), 3, Additive(blink ? new Color(255, 110, 90) : accent, 0.9f));
-    }
-
-    private void Lancer(Actor e, Color accent, float time)
-    {
-        Vector2 p = e.Position;
-        Exhaust(p + new Vector2(30, 0), 1, time, p.Y);
-        Tube(new Vector2(p.X + 4, p.Y), new Vector2(p.X + 16, p.Y - 15), 5, Gunmetal);
-        Tube(new Vector2(p.X + 4, p.Y), new Vector2(p.X + 16, p.Y + 15), 5, Gunmetal);
-        Tube(new Vector2(p.X + 28, p.Y), new Vector2(p.X - 26, p.Y), 12, new Color(150, 160, 186));
-        Tube(new Vector2(p.X + 12, p.Y), new Vector2(p.X - 16, p.Y), 6, Shade(accent, 0.8f));
-        Sphere(new Vector2(p.X - 26, p.Y), 7, new Color(255, 120, 110));
-        // The emitter swells while the lance charges
-        float charge = e.Timer >= 0.6f ? 1 - Math.Clamp(e.AttackCooldown / 1.1f, 0, 1) : 0;
-        if (charge > 0)
-        {
-            Glow(new Vector2(p.X - 28, p.Y), 6 + charge * 20, Additive(new Color(255, 90, 90), 0.3f + charge * 0.7f));
-            Glow(new Vector2(p.X - 28, p.Y), 3 + charge * 5, Additive(Color.White, charge));
-        }
+        else if (e.Kind == 20 && (int)(time * 4 + p.Y) % 2 == 0)
+            Glow(p + new Vector2(0, e.Radius * 0.3f), 5, Additive(new Color(255, 110, 90), 0.9f));
+        else if (e.Kind == 19 && e.Variant == 0)
+            Glow(p - new Vector2(e.Radius * 0.9f, 0), 5, Additive(new Color(255, 90, 80), 0.9f));
     }
 
     private void Exhaust(Vector2 nozzle, float size, float time, float seed)

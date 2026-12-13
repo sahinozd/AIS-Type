@@ -142,7 +142,7 @@ internal sealed partial class Simulation
     public static bool IsMounted(int kind) => kind is 15 or 16;
     public static bool IsWall(int kind) => kind is 12 or 13;
 
-    private static bool CanShoot(Actor enemy) =>
+    public static bool CanShoot(Actor enemy) =>
         enemy.Kind is not (4 or 8 or 9 or 12 or 13 or 18) && !(enemy.Kind == 19 && enemy.Variant > 0);
 
     private bool TurretHasLineOfFire(Actor turret) =>

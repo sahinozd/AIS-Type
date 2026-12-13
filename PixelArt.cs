@@ -40,9 +40,8 @@ internal sealed partial class PixelArt : IDisposable
         this.batch = batch;
         pixel = new Texture2D(device, 1, 1);
         pixel.SetData(new[] { Color.White });
-        CreateShading(device);
         playerSprite = LoadShip(device, "player.png", illuminate: true);
-        foreach (int kind in new[] { 0, 1, 2, 3, 5, 6, 7 })
+        foreach (int kind in new[] { 0, 1, 2, 3, 5, 6, 7, 17, 18, 19, 20, 21 })
             enemySprites.Add(kind, LoadShip(device, $"enemy-{kind}.png"));
         // New hostile variants reuse licensed hulls with distinct tints
         enemySprites.Add(9, enemySprites[5]);
@@ -151,7 +150,6 @@ internal sealed partial class PixelArt : IDisposable
     public void Dispose()
     {
         pixel.Dispose();
-        DisposeShading();
         playerSprite.Dispose();
         foreach (Texture2D texture in enemySprites.Values.Distinct()) texture.Dispose();
     }
@@ -195,11 +193,14 @@ internal sealed partial class PixelArt : IDisposable
                 10 => new Color(188, 158, 255),
                 11 => new Color(148, 219, 255),
                 14 => Color.Lerp(Color.White, accent, 0.55f),
+                19 when e.Variant > 0 => new Color(200, 190, 200),
                 _ => Color.White
             };
-            batch.Draw(sprite, e.Position, null, tint, -MathHelper.PiOver2 + bank,
+            float lean = e.Kind == 18 && e.Velocity.LengthSquared() > 1 ? MathF.Atan2(e.Velocity.Y, -e.Velocity.X) * -0.6f : 0;
+            batch.Draw(sprite, e.Position, null, tint, -MathHelper.PiOver2 + bank + lean,
                 new Vector2(sprite.Width / 2f, sprite.Height / 2f),
                 e.Radius * 2.8f / Math.Max(sprite.Width, sprite.Height), SpriteEffects.None, 0);
+            if (e.Kind >= 17) CraftExtras(e, accent, time);
         }
         // Damage feedback flash
         if (e.HitFlash > 0)

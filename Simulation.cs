@@ -779,7 +779,7 @@ internal sealed partial class Simulation
         };
         // The Nexus strips the player's gear, so its waves are softer to stay fair
         if (LevelIndex == Levels.All.Length - 1 && kind != 8) health *= 0.55f;
-        float radius = kind switch { 3 or 7 or 8 or 10 or 17 => 23, 20 => 26, 18 => 10, _ => 15 };
+        float radius = kind switch { 3 or 7 or 8 or 10 or 17 => 23, 20 => 26, 21 => 18, 18 => 11, _ => 15 };
         Enemies.Add(new Actor
         {
             Position = new Vector2(x, Math.Clamp(y, CeilingAt(x) + radius + 14, FloorAt(x) - radius - 14)),

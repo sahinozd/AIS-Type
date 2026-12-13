@@ -8,8 +8,8 @@ namespace AisType;
 internal sealed partial class AisGame
 {
     // Only light brighter than this per color channel contributes to the glow
-    private const float BloomThreshold = 0.4f;
-    private static readonly float[] BloomStrength = [1.3f, 1.5f, 1.7f];
+    private const float BloomThreshold = 0.5f;
+    private static readonly float[] BloomStrength = [0.7f, 0.8f, 0.9f];
 
     private RenderTarget2D[] bloomChain = [];
     private Texture2D vignette = null!;

@@ -223,8 +223,12 @@ internal sealed partial class AisGame
         foreach (Particle particle in simulation.Particles)
         {
             float fade = Math.Clamp(particle.Life / particle.MaxLife, 0, 1);
-            art.Glow(particle.Position, particle.Size * 3.2f, particle.Color * (fade * 0.5f));
-            art.Glow(particle.Position, particle.Size * 1.1f, Color.Lerp(particle.Color, Color.White, 0.6f) * fade);
+            float size = particle.Size;
+            Vector2 p = particle.Position;
+            // Pixel sparks: a translucent square halo around a hot square core
+            art.Box(p.X - size * 1.5f, p.Y - size * 1.5f, size * 3, size * 3, particle.Color * (fade * 0.3f));
+            art.Box(p.X - size / 2, p.Y - size / 2, size, size, particle.Color * fade);
+            art.Box(p.X - size / 4, p.Y - size / 4, Math.Max(1, size / 2), Math.Max(1, size / 2), Color.White * (fade * 0.8f));
         }
     }
 
