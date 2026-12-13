@@ -3,7 +3,7 @@ using Microsoft.Xna.Framework.Graphics;
 
 namespace AisType;
 
-internal sealed class PixelArt : IDisposable
+internal sealed partial class PixelArt : IDisposable
 {
     private readonly SpriteBatch batch;
     private readonly Texture2D pixel;
@@ -40,6 +40,7 @@ internal sealed class PixelArt : IDisposable
         this.batch = batch;
         pixel = new Texture2D(device, 1, 1);
         pixel.SetData(new[] { Color.White });
+        CreateShading(device);
         playerSprite = LoadShip(device, "player.png", illuminate: true);
         foreach (int kind in new[] { 0, 1, 2, 3, 5, 6, 7 })
             enemySprites.Add(kind, LoadShip(device, $"enemy-{kind}.png"));
@@ -150,6 +151,7 @@ internal sealed class PixelArt : IDisposable
     public void Dispose()
     {
         pixel.Dispose();
+        DisposeShading();
         playerSprite.Dispose();
         foreach (Texture2D texture in enemySprites.Values.Distinct()) texture.Dispose();
     }
@@ -159,37 +161,29 @@ internal sealed class PixelArt : IDisposable
         if (damaged && ((int)(time * 15) % 2 == 0)) return;
         float x = p.X, y = p.Y, s = size;
         float flicker = 4 + MathF.Sin(time * 31) * 3;
-        Ellipse(x, y, 48*s, 31*s, new Color(71, 207, 239) * 0.08f);
-        Ellipse(x - 34*s, y, (18 + flicker)*s, 9*s, new Color(255, 120, 55) * 0.3f);
-        Line(new Vector2(x - (54 + flicker)*s, y), new Vector2(x - 29*s, y), 8*s, new Color(255, 153, 70));
-        Line(new Vector2(x - (48 + flicker)*s, y), new Vector2(x - 29*s, y), 3*s, new Color(255, 239, 177));
+        Glow(p, 52 * s, 34 * s, Additive(new Color(71, 207, 239), 0.12f));
+        // Layered engine plume: a wide warm halo, the flame and a white-hot core
+        Glow(new Vector2(x - 40 * s, y), (26 + flicker) * s, 12 * s, Additive(new Color(255, 120, 55), 0.6f));
+        GlowLine(new Vector2(x - (60 + flicker * 1.5f) * s, y), new Vector2(x - 29 * s, y), 7 * s, Additive(new Color(255, 160, 70), 1f));
+        GlowLine(new Vector2(x - (48 + flicker) * s, y), new Vector2(x - 29 * s, y), 3 * s, Additive(new Color(255, 244, 200), 1f));
         batch.Draw(playerSprite, p, null, Color.White, MathHelper.PiOver2,
             new Vector2(playerSprite.Width / 2f, playerSprite.Height / 2f),
             90f * size / playerSprite.Height, SpriteEffects.None, 0);
     }
 
-    public void Drone(Vector2 p, float time, Color accent)
-    {
-        Ellipse(p.X - 13, p.Y, 10, 6, new Color(255, 151, 75) * 0.3f);
-        Box(p.X - 16 - (int)(time * 10) % 4, p.Y - 2, 8, 4, new Color(255, 200, 125));
-        Ellipse(p.X, p.Y, 15, 10, new Color(24, 48, 73));
-        Ellipse(p.X, p.Y - 1, 12, 8, new Color(88, 147, 168));
-        Ellipse(p.X + 2, p.Y - 2, 8, 5, new Color(179, 225, 219));
-        Ellipse(p.X + 3, p.Y - 1, 5, 3, accent);
-        Box(p.X - 7, p.Y + 4, 12, 2, new Color(39, 93, 122));
-    }
-
     public void Enemy(Actor e, Color accent, float time, bool warning)
     {
         float x = e.Position.X, y = e.Position.Y;
-        if (e.Kind is not (4 or 8 or 12 or 13))
+        bool classic = IsClassicCraft(e.Kind);
+        if (classic)
         {
-            Ellipse(x + 3, y + 4, e.Radius * 1.35f, e.Radius * 0.8f, Color.Black * 0.28f);
+            Glow(new Vector2(x + 4, y + 6), e.Radius * 1.5f, e.Radius * 0.9f, Color.Black * 0.35f);
             // Flickering engine exhaust
             float flicker = 0.75f + 0.25f * MathF.Sin(time * 29 + e.Position.Y * 0.13f + e.Kind);
-            Ellipse(x + e.Radius + 6, y, (9 + e.Radius * 0.3f) * flicker, 4.5f, new Color(255, 176, 96) * 0.4f);
-            Ellipse(x + e.Radius + 2, y, 6 * flicker, 3, new Color(255, 236, 180) * 0.55f);
-            Ellipse(x + e.Radius + 4, y, 16, 8, accent * 0.12f);
+            GlowLine(new Vector2(x + e.Radius, y), new Vector2(x + e.Radius + (12 + e.Radius * 0.5f) * flicker, y), 5,
+                Additive(new Color(255, 176, 96), 0.8f));
+            Glow(new Vector2(x + e.Radius + 2, y), 5 * flicker, 3.5f, Additive(new Color(255, 236, 180), 0.9f));
+            Glow(new Vector2(x + e.Radius + 4, y), 18, 9, Additive(accent, 0.2f));
         }
         DrawEnemyHull(e, accent, time);
         if (enemySprites.TryGetValue(e.Kind, out Texture2D? sprite))
@@ -209,20 +203,16 @@ internal sealed class PixelArt : IDisposable
         }
         // Damage feedback flash
         if (e.HitFlash > 0)
-            Ellipse(x, y, e.Radius + 4, e.Radius + 4, Color.White * (e.HitFlash * 2.4f));
-        if (e.Kind is not (4 or 8 or 12 or 13))
+            Glow(e.Position, e.Radius + 10, Additive(Color.White, e.HitFlash * 5f));
+        if (classic)
         {
             float radius = e.Radius;
-            Line(new Vector2(x - radius * 0.35f, y - radius * 0.55f),
-                new Vector2(x + radius * 0.45f, y - radius * 0.5f), 2, new Color(255, 224, 199) * 0.65f);
-            Line(new Vector2(x - radius * 0.25f, y + radius * 0.55f),
-                new Vector2(x + radius * 0.45f, y + radius * 0.5f), 2, new Color(27, 24, 43) * 0.7f);
             Box(x + radius * 0.35f, y - 2, 3, 3, accent * 0.8f);
             if (warning)
             {
                 float glow = 1 - Math.Clamp(e.AttackCooldown / 0.35f, 0, 1);
-                Ellipse(x - radius - 3, y, 8 + glow * 8, 8 + glow * 8, new Color(255, 127, 103) * (0.18f + glow * 0.2f));
-                Ellipse(x - radius - 3, y, 3 + glow * 3, 3 + glow * 3, new Color(255, 222, 154));
+                Glow(new Vector2(x - radius - 3, y), 12 + glow * 12, Additive(new Color(255, 127, 103), 0.35f + glow * 0.5f));
+                Glow(new Vector2(x - radius - 3, y), 4 + glow * 3, Additive(new Color(255, 232, 180), 1f));
             }
         }
     }
@@ -230,39 +220,7 @@ internal sealed class PixelArt : IDisposable
     private void DrawEnemyHull(Actor e, Color accent, float time)
     {
         float x = e.Position.X, y = e.Position.Y;
-        if (e.Kind == 12)
-        {
-            Box(x - 26, y - 27, 52, 54, new Color(31, 38, 54));
-            Box(x - 22, y - 23, 44, 46, new Color(92, 102, 122));
-            Frame(x - 22, y - 23, 44, 46, new Color(56, 66, 88), 3);
-            Box(x - 14, y - 3, 28, 6, accent * 0.5f);
-            Box(x - 14, y - 15, 28, 4, new Color(58, 66, 86));
-            Box(x - 14, y + 11, 28, 4, new Color(58, 66, 86));
-            return;
-        }
-        if (e.Kind == 13)
-        {
-            float pulse = 0.6f + 0.4f * MathF.Sin(time * 6);
-            Box(x - 24, y - 26, 48, 52, new Color(54, 38, 58));
-            Frame(x - 24, y - 26, 48, 52, new Color(255, 141, 94) * pulse, 2);
-            Ellipse(x, y, 14 * pulse + 5, 14 * pulse + 5, new Color(255, 120, 90) * 0.75f);
-            Ellipse(x, y, 7, 7, new Color(255, 224, 170));
-            return;
-        }
-        if (e.Kind == 4)
-        {
-            Box(x - 29, y - 32, 58, 64, new Color(32, 41, 58));
-            Box(x - 25, y - 28, 50, 56, new Color(86, 91, 104));
-            Box(x - 20, y - 23, 40, 46, new Color(37, 54, 70));
-            for (int i = 0; i < 4; i++)
-            {
-                Box(x - 16, y - 18 + i * 10, 32, 7, new Color(78, 111, 121));
-                Box(x + 7, y - 16 + i * 10, 4, 3, i == (int)(time * 3) % 4 ? accent : new Color(35, 57, 68));
-            }
-            Box(x - 31, y - 27, 5, 54, new Color(148, 127, 120));
-            Box(x + 26, y - 27, 5, 54, new Color(148, 127, 120));
-            return;
-        }
+        if (DrawModernHull(e, accent, time)) return;
         if (e.Kind == 5)
         {
             float wing = MathF.Sin(time * 7) * 3;
@@ -300,15 +258,6 @@ internal sealed class PixelArt : IDisposable
             Box(x - 26, y + 7, 22, 5, new Color(205, 143, 133));
             Ellipse(x - 4, y, 10, 10, new Color(245, 104, 111));
             Ellipse(x - 6, y - 2, 4, 4, new Color(255, 228, 185));
-            return;
-        }
-        if (e.Kind == 8)
-        {
-            Ellipse(x, y, 27, 21, accent * 0.15f);
-            Box(x - 22, y - 16, 44, 32, new Color(34, 52, 65));
-            Frame(x - 22, y - 16, 44, 32, new Color(234, 190, 100), 3);
-            Box(x - 15, y - 9, 30, 18, new Color(31, 74, 83));
-            Text("?", x, y - 4, 1, new Color(255, 227, 155), true);
             return;
         }
         if (e.Kind == 3)

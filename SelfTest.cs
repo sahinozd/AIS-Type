@@ -257,8 +257,10 @@ internal static class SelfTest
         CheckBossCombat();
         CheckMissilesAndLasers();
         CheckEnemyCombat();
+        CheckWorld();
+        CheckFrontPod();
         CheckAudio();
-        Console.WriteLine("Self-test passed: ten missions, upgrades, charged fire, bosses, victory, defeat and audio.");
+        Console.WriteLine("Self-test passed: ten missions, upgrades, charged fire, bosses, terrain, walls, turrets, the front pod, victory, defeat and audio.");
     }
 
     private static void CheckEnemyCombat()
@@ -726,6 +728,222 @@ internal static class SelfTest
         pulse.Update(0.01f, Vector2.Zero, true);
         Check(pulse.Shots.All(s => s.Friendly && s.Kind == ShotKind.Standard),
             "base guns, spread and drones fire classic straight bullets");
+    }
+
+    private static void CheckWorld()
+    {
+        var start = new PlayerLoadout(2500, 1, 0, false, 90, 100, 10, 1);
+        var dying = new Simulation(2, 42);
+        dying.RestoreLoadout(start);
+        dying.ApplyPickup(PickupKind.Weapon);
+        dying.ApplyPickup(PickupKind.Power);
+        dying.ApplyPickup(PickupKind.Drone);
+        dying.ApplyPickup(PickupKind.Spread);
+        dying.ApplyPickup(PickupKind.Energy);
+        dying.Score = 9000;
+        dying.Health = 0;
+        Check(dying.CaptureLoadout().RetryFrom(start) == new PlayerLoadout(2500, 2, 1, true, 90, 125, 10, 2),
+            "a retry keeps the weapons held at death but resets score, hull and shield");
+
+        for (int level = 0; level < Levels.All.Length; level++)
+        {
+            var sim = new Simulation(level, 42);
+            Check(sim.CeilingAt(0) == Simulation.CeilingBase && sim.FloorAt(959) == Simulation.FloorBase,
+                $"mission {level + 1} starts in open sky");
+            float narrowest = float.MaxValue, deepestPipe = 0;
+            for (float t = 0; t < Simulation.FlightDuration; t += 0.5f)
+            {
+                sim.Time = t;
+                for (int x = 0; x < 960; x += 16)
+                {
+                    narrowest = Math.Min(narrowest, sim.FloorAt(x) - sim.CeilingAt(x));
+                    deepestPipe = Math.Max(deepestPipe, sim.PipeAt(x));
+                }
+            }
+            Check(deepestPipe == 1 && narrowest < 240, $"mission {level + 1} narrows into a pipe");
+            Check(narrowest >= 170, $"mission {level + 1} pipes stay wide enough to fly");
+        }
+        var arena = new Simulation(3, 42) { Phase = Phase.Boss, Time = 45 };
+        Check(arena.CeilingAt(480) == Simulation.CeilingBase && arena.FloorAt(480) == Simulation.FloorBase,
+            "a boss arena is open sky");
+        var flown = new Simulation(4, 42) { Invulnerable = 100 };
+        for (int i = 0; i < 2800 && flown.Phase == Phase.Flight; i++)
+        {
+            flown.Invulnerable = 100;
+            flown.Update(0.05f, Vector2.Zero, false);
+        }
+        for (int i = 0; i < 200; i++)
+        {
+            flown.Invulnerable = 100;
+            flown.Update(0.05f, Vector2.Zero, false);
+        }
+        bool cleared = true;
+        for (int x = 0; x < 960; x += 8)
+            cleared &= flown.CeilingAt(x) == Simulation.CeilingBase && flown.FloorAt(x) == Simulation.FloorBase;
+        Check(flown.Phase == Phase.Boss && cleared, "terrain scrolls away when the boss arrives");
+
+        var scrape = new Simulation(3, 42);
+        for (float t = 0; t < Simulation.FlightDuration && scrape.PipeAt(scrape.Player.X + 22) < 1; t += 0.25f)
+            scrape.Time = t;
+        float ceiling = scrape.CeilingAt(scrape.Player.X);
+        scrape.Player = new Vector2(scrape.Player.X, ceiling - 5);
+        scrape.Update(0, Vector2.Zero, false);
+        Check(scrape.Player.Y >= ceiling + 12 && scrape.Health == 100 - Simulation.TerrainDamage && scrape.TerrainScrapes == 1,
+            "pipe walls push the ship back and scrape the hull");
+
+        var wallSim = new Simulation(0, 42) { Player = new Vector2(200, 270) };
+        var block = new Actor { Position = new Vector2(300, 270), Kind = 12, Radius = 26, Health = 1000 };
+        wallSim.Enemies.Add(block);
+        for (int i = 0; i < 40; i++) wallSim.Update(0.05f, Vector2.UnitX, false);
+        Check(wallSim.Player.X <= block.Position.X - 26 - 21 && wallSim.Enemies.Contains(block),
+            "walls are solid: the ship cannot fly through them");
+        Check(wallSim.Health < 100 && wallSim.Health >= 10, "pressing against a wall scrapes the hull with pauses");
+
+        var layouts = new Simulation(1, 42) { Invulnerable = 100 };
+        bool staggered = false, shutter = false;
+        for (int i = 0; i < 2800 && layouts.Phase == Phase.Flight; i++)
+        {
+            layouts.Invulnerable = 100;
+            layouts.Update(0.05f, Vector2.Zero, false);
+            var walls = layouts.Enemies.Where(e => e.Kind == 12).ToList();
+            staggered |= walls.Any(a => walls.Any(b => Math.Abs(b.Position.X - a.Position.X - 190) < 1));
+            shutter |= walls.Any(w => w.Variant == 1);
+        }
+        Check(staggered && shutter, "walls include staggered double walls and sliding shutters");
+        var sliding = new Simulation(0, 42);
+        var shutterBlock = new Actor { Position = new Vector2(600, 200), Kind = 12, Radius = 26, Health = 100, Variant = 1, Anchor = 200 };
+        sliding.Enemies.Add(shutterBlock);
+        for (int i = 0; i < 20; i++) sliding.Update(0.05f, Vector2.Zero, false);
+        Check(shutterBlock.Position.Y > 230, "shutter blocks slide across their opening");
+
+        var turrets = new Simulation(2, 42) { Invulnerable = 100 };
+        var mounted = new HashSet<Actor>();
+        bool onTerrain = true;
+        for (int i = 0; i < 2800 && turrets.Phase == Phase.Flight; i++)
+        {
+            turrets.Invulnerable = 100;
+            turrets.Update(0.05f, Vector2.Zero, false);
+            foreach (Actor e in turrets.Enemies.Where(e => Simulation.IsMounted(e.Kind)))
+            {
+                mounted.Add(e);
+                float surface = e.Variant < 0 ? turrets.CeilingAt(e.Position.X) : turrets.FloorAt(e.Position.X);
+                onTerrain &= Math.Abs(e.Position.Y - surface) <= e.Radius;
+            }
+        }
+        Check(mounted.Any(e => e.Kind == 15) && mounted.Any(e => e.Kind == 16) &&
+            mounted.Any(e => e.Variant < 0) && mounted.Any(e => e.Variant > 0), "gun and flak turrets appear on the ceiling and floor");
+        Check(onTerrain, "turrets stay mounted on the terrain");
+        var gun = new Simulation(0, 42) { Invulnerable = 100, Player = new Vector2(300, 400) };
+        gun.Enemies.Add(new Actor
+        {
+            Kind = 15, Variant = 1, Radius = 16, Health = 100, Position = new Vector2(600, 496),
+            Angle = -MathF.PI / 2, Timer = 1, AttackCooldown = 0
+        });
+        for (int i = 0; i < 40; i++)
+        {
+            gun.Update(0.05f, Vector2.Zero, false);
+            gun.Enemies.RemoveAll(e => e.Kind != 15);
+        }
+        Check(gun.Shots.Any(s => !s.Friendly && s.Velocity.Y < 0 && s.Velocity.X < 0), "floor turrets swing up and fire at the ship");
+
+        var roster = new HashSet<int>();
+        var mix = new Simulation(1, 42) { Invulnerable = 100 };
+        for (int i = 0; i < 2800 && mix.Phase == Phase.Flight; i++)
+        {
+            mix.Invulnerable = 100;
+            mix.Update(0.05f, Vector2.Zero, false);
+            foreach (Actor e in mix.Enemies) roster.Add(e.Kind);
+        }
+        Check(new[] { 17, 18, 19, 20, 21 }.All(roster.Contains), "splitters, darts, serpents, bombers and lancers join the waves");
+        var split = new Simulation(0, 42);
+        var splitter = new Actor { Kind = 17, Position = new Vector2(500, 270), Radius = 23, Health = 1 };
+        split.Enemies.Add(splitter);
+        split.Shots.Add(new Shot { Position = splitter.Position, Friendly = true, Damage = 5, Radius = 4 });
+        split.Update(0, Vector2.Zero, false);
+        Check(!split.Enemies.Contains(splitter) && split.Enemies.Count(e => e.Kind == 18) == 3, "splitters burst into three darts");
+        var bombing = new Simulation(0, 42) { Invulnerable = 100, Player = new Vector2(100, 120) };
+        bombing.Enemies.Add(new Actor { Kind = 20, Position = new Vector2(600, 150), Radius = 26, Health = 100, Timer = 1, AttackCooldown = 0 });
+        bool dropped = false, fragments = false;
+        for (int i = 0; i < 60; i++)
+        {
+            bombing.Update(0.05f, Vector2.Zero, false);
+            bombing.Enemies.RemoveAll(e => e.Kind != 20);
+            dropped |= bombing.Shots.Any(s => s.Kind == ShotKind.Bomb);
+            fragments |= bombing.Shots.Any(s => s.Kind == ShotKind.Shard);
+        }
+        Check(dropped && fragments && bombing.BombDetonations > 0, "bombers drop bombs that burst on the floor");
+        var flak = new Simulation(0, 42) { Invulnerable = 100 };
+        flak.Shots.Add(new Shot { Position = new Vector2(500, 270), Velocity = new Vector2(-50, 0), Kind = ShotKind.Flak, Radius = 8, Damage = 14 });
+        for (int i = 0; i < 20; i++) flak.Update(0.05f, Vector2.Zero, false);
+        Check(flak.BombDetonations == 1 && flak.Shots.Count(s => s.Kind == ShotKind.Shard) == 6, "flak shells burst into shrapnel");
+        var lancing = new Simulation(0, 42) { Invulnerable = 100 };
+        lancing.Enemies.Add(new Actor { Kind = 21, Position = new Vector2(700, 270), Radius = 15, Health = 100, Timer = 1, AttackCooldown = 0 });
+        lancing.Update(0.05f, Vector2.Zero, false);
+        Check(lancing.Shots.Any(s => s.Kind == ShotKind.Lance && s.Velocity.X < -400), "lancers fire a fast lance");
+        var blocked = new Simulation(0, 42);
+        blocked.Shots.Add(new Shot { Position = new Vector2(400, 300), Velocity = new Vector2(0, 300), Kind = ShotKind.Bolt, Radius = 6, Damage = 14 });
+        for (int i = 0; i < 30; i++) blocked.Update(0.05f, Vector2.Zero, false);
+        Check(blocked.Shots.All(s => s.Kind != ShotKind.Bolt || s.Position.Y <= Simulation.FloorBase + 3), "shots break on the floor");
+    }
+
+    private static void CheckFrontPod()
+    {
+        Check(Simulation.DroneOffset(2).X > 0, "the third drone sits ahead of the ship");
+        var pod = new Simulation(0, 42) { Drones = 3 };
+        pod.Update(0.01f, Vector2.Zero, false);
+        Check(pod.HasPod && pod.Pod == PodState.Docked && pod.PodPosition == pod.Player + Simulation.PodDockOffset,
+            "the front pod docks on the nose");
+        pod.Update(0.01f, Vector2.Zero, true);
+        Check(pod.Shots.Count(s => s.Friendly && Vector2.Distance(s.Position, pod.PodPosition) < 25) == 2,
+            "a docked pod fires forward");
+        pod.Shots.Clear();
+        pod.Update(0.05f, Vector2.Zero, false, podLaunch: true);
+        Check(pod.Pod == PodState.Launched && pod.PodLaunches == 1, "the pod launches forward");
+        float farthest = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            pod.Update(0.05f, Vector2.Zero, false);
+            farthest = Math.Max(farthest, pod.PodPosition.X - pod.Player.X);
+        }
+        Check(farthest > 200 && pod.Pod == PodState.Returning, "the pod flies out and turns back");
+        pod.Shots.Clear();
+        pod.Update(0.01f, Vector2.Zero, true);
+        var podShots = pod.Shots.Where(s => s.Friendly && Vector2.Distance(s.Position, pod.PodPosition) < 25).ToList();
+        Check(podShots.Count == 3 && podShots.Any(s => s.Velocity.Y < -400) && podShots.Any(s => s.Velocity.Y > 400) &&
+            podShots.Any(s => s.Velocity.X > 400), "a detached pod fires forward, up and down");
+        int steps = 0;
+        while (pod.Pod != PodState.Docked && steps < 400)
+        {
+            pod.Update(0.05f, Vector2.Zero, false);
+            steps++;
+        }
+        Check(pod.Pod == PodState.Docked && steps > 10, "the pod drifts back slowly and docks again");
+        var recall = new Simulation(0, 42) { Drones = 3 };
+        recall.Update(0.05f, Vector2.Zero, false, podLaunch: true);
+        for (int i = 0; i < 16; i++) recall.Update(0.05f, Vector2.Zero, false);
+        recall.Update(0.05f, Vector2.Zero, false, podLaunch: true);
+        int recallSteps = 0;
+        while (recall.Pod != PodState.Docked && recallSteps < 400)
+        {
+            recall.Update(0.05f, Vector2.Zero, false);
+            recallSteps++;
+        }
+        Check(recallSteps < steps, "a second press calls the pod back faster");
+
+        var guard = new Simulation(0, 42) { Drones = 3 };
+        guard.Update(0.01f, Vector2.Zero, false);
+        guard.Shots.Add(new Shot { Position = guard.PodPosition + new Vector2(30, 0), Velocity = new Vector2(-300, 0), Radius = 6, Damage = 14 });
+        for (int i = 0; i < 5; i++) guard.Update(0.05f, Vector2.Zero, false);
+        Check(guard.Health == 100 && guard.Shots.All(s => s.Friendly), "the pod absorbs hostile fire");
+        var ram = new Simulation(0, 42) { Drones = 3 };
+        ram.Update(0.01f, Vector2.Zero, false);
+        var foe = new Actor { Kind = 0, Position = ram.PodPosition, Radius = 15, Health = 5 };
+        ram.Enemies.Add(foe);
+        for (int i = 0; i < 10; i++) ram.Update(0.05f, Vector2.Zero, false);
+        Check(!ram.Enemies.Contains(foe) && ram.Kills == 1, "the pod destroys enemies it touches");
+        var sides = new Simulation(0, 42) { Drones = 2 };
+        sides.Update(0.01f, Vector2.Zero, false);
+        Check(!sides.HasPod, "two drones fly as side drones without a pod");
     }
 
     private static Simulation BossTestSimulation(int level, float health) => new(level, 42)
