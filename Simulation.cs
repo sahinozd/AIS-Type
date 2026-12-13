@@ -101,6 +101,9 @@ internal sealed partial class Simulation
     private int spawnCount;
     private int dropCount;
     private int enemiesSinceDrop;
+    // Shield pickups are rare: only when the shield is low, and at most one per interval
+    public const float ShieldDropInterval = 30f;
+    private float lastShieldDrop = -ShieldDropInterval;
     private float destructionBurst;
 
     public Simulation(int levelIndex, int? seed = null)
@@ -367,7 +370,7 @@ internal sealed partial class Simulation
                                 Position = enemy.Position,
                                 Kind = LevelIndex == Levels.All.Length - 1
                                     ? new[] { PickupKind.Weapon, PickupKind.Power, PickupKind.Drone, PickupKind.Spread }[gearCount++ % 4]
-                                    : UnlockedWeapons < 4 ? PickupKind.Weapon : PickupKind.Shield
+                                    : UnlockedWeapons < 4 ? PickupKind.Weapon : NextUsefulDrop() ?? PickupKind.Repair
                             });
                         }
                         else if (enemy.Kind == 13)
@@ -496,9 +499,11 @@ internal sealed partial class Simulation
                 PickupKind.Spread => !Spread,
                 PickupKind.Energy => MaxHealth < 175,
                 PickupKind.Weapon => UnlockedWeapons < 4,
-                _ => Shield < 99
+                _ => Shield < 50 && Time - lastShieldDrop >= ShieldDropInterval && !Pickups.Any(p => p.Kind == PickupKind.Shield)
             };
-            if (useful) return kind;
+            if (!useful) continue;
+            if (kind == PickupKind.Shield) lastShieldDrop = Time;
+            return kind;
         }
         return null;
     }
