@@ -207,6 +207,29 @@ internal static class SelfTest
             maxed.Update(0, Vector2.Zero, false);
         }
         Check(maxed.Pickups.Count == 0, "a fully maxed ship receives no drops");
+        // An armed ship with a drained shield must not be flooded with shield pickups
+        var drained = new Simulation(0, 42) { Power = 3, Drones = 3, Spread = true, UnlockedWeapons = 4, Shield = 0 };
+        drained.ApplyPickup(PickupKind.Energy);
+        drained.ApplyPickup(PickupKind.Energy);
+        drained.ApplyPickup(PickupKind.Energy);
+        drained.Health = drained.MaxHealth;
+        int shieldDrops = 0;
+        void KillWave(Simulation sim)
+        {
+            for (int i = 0; i < 11; i++)
+            {
+                sim.Enemies.Add(new Actor { Position = new Vector2(400, 270), Radius = 10, Health = 1 });
+                sim.Shots.Add(new Shot { Position = new Vector2(400, 270), Friendly = true, Radius = 4, Damage = 2 });
+                sim.Update(0, Vector2.Zero, false);
+            }
+            shieldDrops += sim.Pickups.Count(p => p.Kind == PickupKind.Shield);
+            sim.Pickups.Clear();
+        }
+        for (int wave = 0; wave < 10; wave++) { drained.Time += 2; KillWave(drained); }
+        Check(shieldDrops == 1, "shield pickups drop at most once per interval");
+        drained.Time += Simulation.ShieldDropInterval;
+        KillWave(drained);
+        Check(shieldDrops == 2, "a low shield can be recharged again after the interval");
         var cacheSpawns = new Simulation(0, 42);
         var spawnedCaches = new HashSet<Actor>();
         for (int i = 0; i < 2500 && cacheSpawns.Phase == Phase.Flight; i++)
