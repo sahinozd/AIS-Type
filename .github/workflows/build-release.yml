@@ -8,6 +8,10 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+# Needed so the tag build can create the GitHub Release and upload the zip
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
