@@ -4,7 +4,8 @@ namespace AisType;
 
 internal enum Phase { Flight, Boss, Destruction, Victory, Defeat }
 internal enum PickupKind { Repair, Power, Drone, Spread, Energy, Weapon, Shield }
-internal enum ShotKind { Standard, Bolt, Wave, Mine, Homing, Shard }
+internal enum ShotKind { Standard, Bolt, Wave, Mine, Homing, Shard, Flak, Bomb, Lance }
+internal enum PodState { Docked, Launched, Returning }
 
 internal readonly record struct PlayerLoadout(
     int Score, int Power, int Drones, bool Spread, float Health, float MaxHealth,
@@ -14,6 +15,16 @@ internal readonly record struct PlayerLoadout(
 
     // The Nexus drains all equipment on entry: only the score survives
     public PlayerLoadout StripForFinale() => new(Score, 1, 0, false, 100, 100, 0, 1);
+
+    // A retry restarts the mission with the gear held at the moment of death,
+    // but the score, hull and shield go back to the mission checkpoint
+    public PlayerLoadout RetryFrom(PlayerLoadout checkpoint) => this with
+    {
+        Score = checkpoint.Score,
+        MaxHealth = Math.Max(MaxHealth, checkpoint.MaxHealth),
+        Health = Math.Max(checkpoint.Health, 1),
+        Shield = checkpoint.Shield
+    };
 }
 
 internal sealed class Actor
@@ -26,6 +37,12 @@ internal sealed class Actor
     public float HitFlash;
     public int Kind;
     public float Radius;
+    // Kind-specific data: turret side (-1 ceiling, 1 floor), serpent segment index, wall role
+    public int Variant;
+    // Kind-specific anchor: the serpent's path baseline or a shutter's travel origin
+    public float Anchor;
+    // Turret barrel heading in radians, turned smoothly toward the player
+    public float Angle;
 }
 
 internal sealed class Shot
@@ -113,6 +130,7 @@ internal sealed partial class Simulation
         Random = seed.HasValue ? new Random(seed.Value) : new Random();
         // The finale offers more frequent gear caches so a few upgrades can be recovered
         if (levelIndex == Levels.All.Length - 1) cacheTimer = 14;
+        InitTerrain();
     }
 
     public PlayerLoadout CaptureLoadout() =>
@@ -130,7 +148,8 @@ internal sealed partial class Simulation
         UnlockedWeapons = loadout.UnlockedWeapons;
     }
 
-    public void Update(float dt, Vector2 movement, bool firing, bool charging = false, bool missiles = false)
+    public void Update(float dt, Vector2 movement, bool firing, bool charging = false, bool missiles = false,
+        bool podLaunch = false)
     {
         if (Phase is Phase.Victory or Phase.Defeat) return;
         dt = Math.Clamp(dt, 0, 0.05f);
@@ -158,7 +177,11 @@ internal sealed partial class Simulation
         Vector2 previousPlayer = Player;
         Player += movement * (240 * dt);
         Player = Vector2.Clamp(Player, new Vector2(30, 66), new Vector2(905, 492));
+        ResolveTerrainContact();
+        if (Phase == Phase.Defeat) return;
         playerVelocity = dt > 0 ? (Player - previousPlayer) / dt : Vector2.Zero;
+        UpdatePod(dt, podLaunch);
+        if (Phase == Phase.Destruction) return;
 
         MissileCooldown = Math.Max(0, MissileCooldown - dt);
         // Second expansion found in the levels: homing rockets, launching with the main guns
@@ -207,13 +230,23 @@ internal sealed partial class Simulation
             obstacleTimer -= dt;
             if (obstacleTimer <= 0)
             {
-                Enemies.Add(new Actor
-                {
-                    Position = new Vector2(1010, spawnCount % 2 == 0 ? 105 : 455),
-                    Velocity = new Vector2(-105, 0), Radius = 30,
-                    Health = 13 + LevelIndex, Kind = 4
-                });
+                // Data containers drift along the edges, but never inside a narrow pipe
+                if (PipeAt(1010) < 0.05f)
+                    Enemies.Add(new Actor
+                    {
+                        Position = new Vector2(1010, spawnCount % 2 == 0 ? 105 : 455),
+                        Velocity = new Vector2(-105, 0), Radius = 30,
+                        Health = 13 + LevelIndex, Kind = 4
+                    });
                 obstacleTimer = Math.Max(5, 8 - LevelIndex * 0.35f);
+            }
+            turretTimer -= dt;
+            if (turretTimer <= 0)
+            {
+                SpawnTurret();
+                // Pipes are lined with more emplacements than the open sky
+                bool inPipe = PipeAt(1000) > 0.5f;
+                turretTimer = Math.Max(inPipe ? 1.6f : 3f, (inPipe ? 2.4f : 4.8f) - LevelIndex * 0.12f);
             }
             cacheTimer -= dt;
             if (cacheTimer <= 0)
@@ -224,8 +257,13 @@ internal sealed partial class Simulation
             gateTimer -= dt;
             if (gateTimer <= 0)
             {
-                SpawnGate();
-                gateTimer = 26 - LevelIndex * 0.5f;
+                // Walls wait until the corridor is open: a wall never seals a pipe
+                if (PipeAt(1020) > 0.02f || PipeAt(1250) > 0.02f) gateTimer = 2;
+                else
+                {
+                    SpawnGate();
+                    gateTimer = 26 - LevelIndex * 0.5f;
+                }
             }
             if (Time >= FlightDuration) StartBoss();
         }
@@ -292,8 +330,12 @@ internal sealed partial class Simulation
                     default: enemy.Position.Y += MathF.Sin(enemy.Timer * 1.4f) * 45 * dt; break;
                 }
             }
-            if (Phase is Phase.Flight or Phase.Boss && enemy.Kind is not (4 or 8 or 9 or 12 or 13) &&
-                enemy.Position.X <= Width - 25 && enemy.Position.X > Player.X + 60)
+            UpdateNewEnemyMotion(enemy, dt);
+            bool mounted = IsMounted(enemy.Kind);
+            if (!mounted && !IsWall(enemy.Kind))
+                KeepInsideCorridor(enemy);
+            if (Phase is Phase.Flight or Phase.Boss && CanShoot(enemy) && enemy.Position.X <= Width - 25 &&
+                (mounted ? enemy.Position.X > 40 && TurretHasLineOfFire(enemy) : enemy.Position.X > Player.X + 60))
             {
                 enemy.AttackCooldown -= dt;
                 if (enemy.Timer >= 0.6f && enemy.AttackCooldown <= 0 && Shots.Count(s => !s.Friendly) < 24)
@@ -301,13 +343,23 @@ internal sealed partial class Simulation
                     FireEnemy(enemy);
                     enemy.AttackCooldown = enemy.Kind switch
                     {
-                        5 => 1.8f, 6 => 2.8f, 7 => 2.6f, 3 => 2.4f, 10 => 3f, 11 => 1.7f, 14 => 2.1f, _ => 2.2f
+                        5 => 1.8f, 6 => 2.8f, 7 => 2.6f, 3 => 2.4f, 10 => 3f, 11 => 1.7f, 14 => 2.1f,
+                        15 => 1.9f, 16 => 3.1f, 17 => 2.5f, 19 => 2.3f, 20 => 1.5f, 21 => 3.2f, _ => 2.2f
                     } + LevelIndex * -0.03f;
                 }
             }
-            if (Vector2.DistanceSquared(enemy.Position, Player) < MathF.Pow(enemy.Radius + 12, 2))
+            if (IsWall(enemy.Kind) && enemy.Kind != 13)
             {
-                HurtPlayer(enemy.Kind is 12 or 13 ? 30 : 24);
+                // Walls are solid: the ship is pushed out and scraped instead of passing through
+                if (CollideWithWall(enemy))
+                {
+                    Explode(enemy.Position, Level.Accent, 14);
+                    Enemies.RemoveAt(i);
+                }
+            }
+            else if (Vector2.DistanceSquared(enemy.Position, Player) < MathF.Pow(enemy.Radius + 12, 2))
+            {
+                HurtPlayer(enemy.Kind == 13 ? 30 : mounted ? 20 : 24);
                 Explode(enemy.Position, Level.Accent, 8);
                 Enemies.RemoveAt(i);
             }
@@ -335,12 +387,35 @@ internal sealed partial class Simulation
                     }
                 }
             }
+            if (shot.Kind == ShotKind.Bomb) shot.Velocity.Y += 300 * dt;
             shot.Position += shot.Velocity * dt;
             if (shot.Kind == ShotKind.Wave)
                 shot.Position += LaserOffset(shot, shot.Age) - LaserOffset(shot, shot.Age - dt);
             bool remove = shot.Position.X < -40 || shot.Position.X > Width + 40 ||
                           shot.Position.Y < 45 || shot.Position.Y > Height + 20 ||
                           (shot.Kind == ShotKind.Homing && shot.Age > 6);
+            // Shots break on the ceiling, the floor and the pipe walls
+            if (!remove && (shot.Position.Y < CeilingAt(shot.Position.X) - 3 || shot.Position.Y > FloorAt(shot.Position.X) + 3))
+            {
+                if (shot.Kind == ShotKind.Bomb) BurstBomb(shot.Position);
+                else if (shot.Kind == ShotKind.Mine && !shot.Friendly) DetonateMine(shot.Position);
+                else Spark(shot.Position, shot.Friendly ? Level.Accent : new Color(255, 150, 90));
+                remove = true;
+            }
+            if (!remove && !shot.Friendly && shot.Kind == ShotKind.Flak &&
+                (shot.Age >= 0.9f || Vector2.DistanceSquared(shot.Position, Player) < 75 * 75))
+            {
+                BurstFlak(shot.Position);
+                remove = true;
+            }
+            // The front pod soaks up hostile fire wherever it is
+            if (!remove && !shot.Friendly && HasPod &&
+                Vector2.DistanceSquared(shot.Position, PodPosition) < MathF.Pow(PodRadius + shot.Radius, 2))
+            {
+                if (shot.Kind == ShotKind.Mine) DetonateMine(shot.Position);
+                else Spark(shot.Position, Color.White);
+                remove = true;
+            }
             // Armed proximity mines detonate early when the player drifts close
             if (!remove && !shot.Friendly && shot.Kind == ShotKind.Mine &&
                 (shot.Age >= 1.35f || (shot.Age > 0.35f && Vector2.DistanceSquared(shot.Position, Player) < 85 * 85)))
@@ -357,35 +432,7 @@ internal sealed partial class Simulation
                     enemy.Health -= shot.Damage;
                     enemy.HitFlash = 0.14f;
                     remove = true;
-                    if (enemy.Health <= 0)
-                    {
-                        Score += 100 + LevelIndex * 25;
-                        Kills++;
-                        Explode(enemy.Position, Level.Accent, 10);
-                        if (enemy.Kind == 8)
-                        {
-                            Score += 1000;
-                            Pickups.Add(new Pickup
-                            {
-                                Position = enemy.Position,
-                                Kind = LevelIndex == Levels.All.Length - 1
-                                    ? new[] { PickupKind.Weapon, PickupKind.Power, PickupKind.Drone, PickupKind.Spread }[gearCount++ % 4]
-                                    : UnlockedWeapons < 4 ? PickupKind.Weapon : NextUsefulDrop() ?? PickupKind.Repair
-                            });
-                        }
-                        else if (enemy.Kind == 13)
-                        {
-                            Score += 400;
-                        }
-                        else if (++enemiesSinceDrop >= 11)
-                        {
-                            enemiesSinceDrop = 0;
-                            // Only drop upgrades the player can still use; a maxed ship gets nothing
-                            if (NextUsefulDrop() is PickupKind usefulKind)
-                                Pickups.Add(new Pickup { Position = enemy.Position, Kind = usefulKind });
-                        }
-                        Enemies.RemoveAt(e);
-                    }
+                    if (enemy.Health <= 0) KillEnemy(e);
                     break;
                 }
                 if (!remove && Boss != null && BossVulnerable && CollidesWithBoss(shot.Position, shot.Radius))
@@ -428,6 +475,46 @@ internal sealed partial class Simulation
             else if (pickup.Position.X < -30) Pickups.RemoveAt(i);
         }
         UpdateParticles(dt);
+    }
+
+    private void KillEnemy(int index)
+    {
+        Actor enemy = Enemies[index];
+        Score += 100 + LevelIndex * 25;
+        Kills++;
+        Explode(enemy.Position, Level.Accent, 10);
+        if (enemy.Kind == 8)
+        {
+            Score += 1000;
+            Pickups.Add(new Pickup
+            {
+                Position = enemy.Position,
+                Kind = LevelIndex == Levels.All.Length - 1
+                    ? new[] { PickupKind.Weapon, PickupKind.Power, PickupKind.Drone, PickupKind.Spread }[gearCount++ % 4]
+                    : UnlockedWeapons < 4 ? PickupKind.Weapon : NextUsefulDrop() ?? PickupKind.Repair
+            });
+        }
+        else if (enemy.Kind == 13)
+        {
+            Score += 400;
+        }
+        else if (++enemiesSinceDrop >= 11)
+        {
+            enemiesSinceDrop = 0;
+            // Only drop upgrades the player can still use; a maxed ship gets nothing
+            if (NextUsefulDrop() is PickupKind usefulKind)
+                Pickups.Add(new Pickup { Position = enemy.Position, Kind = usefulKind });
+        }
+        Enemies.RemoveAt(index);
+        // A splitter bursts into three darts that scatter and dive at the ship
+        if (enemy.Kind == 17)
+            for (int d = -1; d <= 1; d++)
+                Enemies.Add(new Actor
+                {
+                    Position = enemy.Position + new Vector2(0, d * 10),
+                    Velocity = new Vector2(-210 - LevelIndex * 6, d * 150),
+                    Radius = 9, Health = 1.5f + LevelIndex * 0.2f, Kind = 18, Timer = 0.2f
+                });
     }
 
     private Vector2? FindMissileTarget(Vector2 origin)
@@ -508,11 +595,12 @@ internal sealed partial class Simulation
         return null;
     }
 
+    // Two side drones fly beside the hull; the third upgrade is the front pod on the nose
     public static Vector2 DroneOffset(int index) => index switch
     {
         0 => new Vector2(-14, -31),
         1 => new Vector2(-14, 31),
-        _ => new Vector2(-48, 0)
+        _ => PodDockOffset
     };
 
     // Every collected weapon system fires together with the existing guns
@@ -536,14 +624,20 @@ internal sealed partial class Simulation
             AddShot(Player + new Vector2(18, -6), new Vector2(520, -135), 1, true, 3);
             AddShot(Player + new Vector2(18, 6), new Vector2(520, 135), 1, true, 3);
         }
-        for (int i = 0; i < Drones; i++)
+        for (int i = 0; i < Math.Min(Drones, 2); i++)
             AddShot(Player + DroneOffset(i), new Vector2(550, 0), 1, true, 3);
+        if (HasPod) FirePod();
     }
 
     private void SpawnWave()
     {
-        int wave = (spawnCount++ + LevelIndex * 3) % 11;
+        int wave = (spawnCount++ + LevelIndex * 3) % 17;
         float y = Random.Next(135, 405);
+        if (wave >= 11)
+        {
+            SpawnNewWave(wave, y);
+            wave = -1;
+        }
         switch (wave)
         {
             case 0:
@@ -589,7 +683,7 @@ internal sealed partial class Simulation
                 SpawnEnemy(1, 1080, y - 75);
                 SpawnEnemy(1, 1080, y + 75);
                 break;
-            default:
+            case 10:
                 SpawnEnemy(11, 1000, 140);
                 SpawnEnemy(11, 1000, 400);
                 SpawnEnemy(5, 1100, y);
@@ -606,51 +700,91 @@ internal sealed partial class Simulation
 
     private void SpawnGate()
     {
-        // A vertical wall with a two-segment opening: fly through it, blast a hole,
-        // or destroy the glowing lock when the opening is sealed
+        // Solid walls in four layouts that rotate through a mission:
+        // an open gap, a gap sealed by a destructible lock, two staggered walls to weave
+        // through, and a sliding shutter that opens the upper and lower passage in turn
+        int pattern = gateCount++ % 4;
         int gap = 1 + Random.Next(5);
-        bool locked = ++gateCount % 2 == 0;
-        float speed = 120 + LevelIndex * 5;
+        switch (pattern)
+        {
+            case 0:
+            case 1:
+                WallColumn(1020, gap, 2);
+                if (pattern == 1)
+                    Enemies.Add(new Actor
+                    {
+                        Position = new Vector2(1020, WallCellY(gap) + 26),
+                        Velocity = new Vector2(-ScrollSpeed, 0),
+                        Radius = 24, Health = 12 + LevelIndex * 2, Kind = 13
+                    });
+                break;
+            case 2:
+                int second = gap <= 2 ? gap + 3 + Random.Next(2) : gap - 3 - Random.Next(Math.Min(2, gap - 2));
+                WallColumn(1020, gap, 2);
+                WallColumn(1020 + 190, Math.Clamp(second, 0, 6), 2);
+                break;
+            default:
+                int top = 1 + Random.Next(3);
+                WallColumn(1020, top, 4);
+                for (int s = 0; s < 2; s++)
+                    Enemies.Add(new Actor
+                    {
+                        Position = new Vector2(1020, WallCellY(top + s)),
+                        Velocity = new Vector2(-ScrollSpeed, 0),
+                        Radius = 26, Health = 60 + LevelIndex * 5, Kind = 12,
+                        Variant = 1, Anchor = WallCellY(top + s)
+                    });
+                break;
+        }
+    }
+
+    private static float WallCellY(int cell) => 92 + cell * 52;
+
+    private void WallColumn(float x, int gap, int gapCells)
+    {
         for (int i = 0; i < 8; i++)
         {
-            if (i == gap || i == gap + 1) continue;
+            if (i >= gap && i < gap + gapCells) continue;
+            float y = WallCellY(i);
+            // Outcrops already close the corridor here: no block is needed inside the rock
+            if (y < CeilingAt(x) - 8 || y > FloorAt(x) + 8) continue;
             Enemies.Add(new Actor
             {
-                Position = new Vector2(1020, 92 + i * 52),
-                Velocity = new Vector2(-speed, 0),
+                Position = new Vector2(x, y),
+                Velocity = new Vector2(-ScrollSpeed, 0),
                 Radius = 26, Health = 30 + LevelIndex * 3, Kind = 12
             });
         }
-        if (locked)
-            Enemies.Add(new Actor
-            {
-                Position = new Vector2(1020, 92 + gap * 52 + 26),
-                Velocity = new Vector2(-speed, 0),
-                Radius = 24, Health = 12 + LevelIndex * 2, Kind = 13
-            });
     }
 
     private void SpawnEnemy(int kind, float x, float y)
     {
-        float speed = kind switch { 3 => 125, 6 => 135, 7 => 110, 8 => 145, 5 => 205, 9 => 175, 10 => 95, 11 => 150, 14 => 150, _ => 160 + kind * 12 };
+        float speed = kind switch
+        {
+            3 => 125, 6 => 135, 7 => 110, 8 => 145, 5 => 205, 9 => 175, 10 => 95, 11 => 150, 14 => 150,
+            17 => 120, 18 => 230, 19 => 170, 20 => 115, 21 => 165, _ => 160 + kind * 12
+        };
         // Enemies toughen with the player's collected firepower; gear caches never do
-        float toughen = kind == 8 ? 0 : Firepower * (kind is 3 or 7 or 10 ? 1.1f : 0.55f);
+        float toughen = kind == 8 ? 0 : Firepower * (kind is 3 or 7 or 10 or 17 or 20 ? 1.1f : 0.55f);
         float health = toughen + kind switch
         {
-            3 or 7 or 8 => 7 + LevelIndex,
+            3 or 7 or 8 or 17 => 7 + LevelIndex,
             10 => 10 + LevelIndex,
             9 => 2.5f + LevelIndex * 0.35f,
-            11 => 4 + LevelIndex * 0.5f,
+            11 or 21 => 4 + LevelIndex * 0.5f,
             14 => 5 + LevelIndex * 0.5f,
+            20 => 8 + LevelIndex * 0.8f,
+            18 => 1.5f + LevelIndex * 0.25f,
             _ => 3 + LevelIndex * 0.5f
         };
         // The Nexus strips the player's gear, so its waves are softer to stay fair
         if (LevelIndex == Levels.All.Length - 1 && kind != 8) health *= 0.55f;
+        float radius = kind switch { 3 or 7 or 8 or 10 or 17 => 23, 20 => 26, 21 => 18, 18 => 11, _ => 15 };
         Enemies.Add(new Actor
         {
-            Position = new Vector2(x, Math.Clamp(y, 80, 465)),
+            Position = new Vector2(x, Math.Clamp(y, CeilingAt(x) + radius + 14, FloorAt(x) - radius - 14)),
             Velocity = new Vector2(-speed - LevelIndex * 8, 0),
-            Radius = kind is 3 or 7 or 8 or 10 ? 23 : 15,
+            Radius = radius,
             Health = health,
             Kind = kind, AttackCooldown = 0.8f + (spawnCount % 3) * 0.18f + kind * 0.04f
         });
@@ -681,6 +815,31 @@ internal sealed partial class Simulation
             case 11:
                 Aim(muzzle, speed + 110, 0, ShotKind.Bolt, lead);
                 break;
+            case 15:
+                // Ceiling and floor guns fire a short aimed pair from the barrel tip
+                Vector2 barrel = TurretMuzzle(enemy);
+                Aim(barrel, speed + 30, -0.05f, ShotKind.Bolt, lead);
+                Aim(barrel, speed + 30, 0.05f, ShotKind.Bolt, lead);
+                break;
+            case 16:
+                // Flak cannons lob a shell that bursts into shrapnel near the ship
+                Aim(TurretMuzzle(enemy), 165, 0, ShotKind.Flak, lead);
+                break;
+            case 17:
+                Aim(muzzle, speed, -0.3f, ShotKind.Bolt);
+                Aim(muzzle, speed, 0.3f, ShotKind.Bolt);
+                break;
+            case 19:
+                Aim(muzzle, speed + 25, 0, ShotKind.Bolt, lead);
+                break;
+            case 20:
+                // Bombers drop gravity bombs that burst on the floor
+                Hostile(enemy.Position + new Vector2(0, enemy.Radius * 0.5f), new Vector2(-70, 30), ShotKind.Bomb);
+                break;
+            case 21:
+                // Lancers fire one long, fast lance after a visible charge-up
+                Aim(muzzle - new Vector2(12, 0), 520, 0, ShotKind.Lance);
+                break;
             case 14:
                 // Signature enemy: a unique attack per mission family
                 switch (LevelIndex % 5)
@@ -710,6 +869,8 @@ internal sealed partial class Simulation
     private void StartBoss()
     {
         Phase = Phase.Boss;
+        // Terrain already on screen scrolls away; no new outcrops or pipes appear in the arena
+        bossScroll = Scroll + Width;
         // Open Telemetry is a colossus that traced every previous boss.
         // Every boss gains reinforced armor against a heavily armed player.
         bool finale = LevelIndex == Levels.All.Length - 1;

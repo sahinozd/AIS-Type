@@ -247,9 +247,9 @@ internal sealed partial class Simulation
         Shots.Add(new Shot
         {
             Position = origin, Velocity = velocity, Kind = kind, Friendly = false,
-            Radius = kind == ShotKind.Mine ? 12 : kind == ShotKind.Homing ? 8 : 6,
+            Radius = kind switch { ShotKind.Mine => 12, ShotKind.Homing or ShotKind.Flak or ShotKind.Bomb => 8, ShotKind.Lance => 7, _ => 6 },
             // Boss weapons hit harder than ordinary enemy fire and scale with the mission
-            Damage = (kind == ShotKind.Mine ? 18 : 14) + (Phase == Phase.Boss ? 4 + LevelIndex * 0.5f : 0)
+            Damage = (kind is ShotKind.Mine or ShotKind.Lance or ShotKind.Bomb ? 18 : 14) + (Phase == Phase.Boss ? 4 + LevelIndex * 0.5f : 0)
         });
 
     private void DetonateMine(Vector2 position)

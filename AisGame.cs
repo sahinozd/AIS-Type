@@ -7,7 +7,7 @@ namespace AisType;
 
 internal enum Screen { Splash, Title, Intro, Briefing, Playing, Paused, Deployment, GameOver, Ending }
 
-internal sealed class AisGame : Game
+internal sealed partial class AisGame : Game
 {
     private readonly GraphicsDeviceManager graphics;
     private readonly bool smokeTest;
@@ -90,7 +90,7 @@ internal sealed class AisGame : Game
         float shipX = MathHelper.Lerp(75, 365, time / 3);
         float shipY = 325 - time * 17 + MathF.Sin(time * 4) * 3;
         art.Ship(new Vector2(shipX, shipY), clock, size: 1.7f);
-        art.Drone(new Vector2(shipX - 50, shipY - 38), clock, level.Accent);
+        art.SideDrone(new Vector2(shipX - 50, shipY - 38), clock, level.Accent);
         art.Ellipse(shipX - 46, shipY + 36, 24, 22, level.Accent * 0.16f);
         art.Frame(shipX - 58, shipY + 24, 24, 24, level.Accent, 2);
         art.Text("+", shipX - 46, shipY + 32, 1, White, true);
@@ -106,6 +106,7 @@ internal sealed class AisGame : Game
         backgrounds = new NebulaBackground(GraphicsDevice);
         bosses = new BossSprites(GraphicsDevice);
         azureIcons = new AzureIcons(GraphicsDevice);
+        LoadPostProcessing();
         try { audio = new GameAudio(); }
         catch (NoAudioHardwareException error)
         {
@@ -121,6 +122,7 @@ internal sealed class AisGame : Game
         backgrounds.Dispose();
         bosses.Dispose();
         azureIcons.Dispose();
+        UnloadPostProcessing();
         art.Dispose();
         canvas.Dispose();
         batch.Dispose();
@@ -176,6 +178,7 @@ internal sealed class AisGame : Game
         float dt = Math.Min((float)gameTime.ElapsedGameTime.TotalSeconds, 0.05f);
         clock += dt;
         screenTime += dt;
+        UpdateShake(dt);
         KeyboardState keys = Keyboard.GetState();
         if (smokeTest)
         {
@@ -298,6 +301,8 @@ internal sealed class AisGame : Game
                 bool firing = keys.IsKeyDown(Keys.Space) || keys.IsKeyDown(Keys.J);
                 bool charging = keys.IsKeyDown(Keys.K);
                 bool missiles = keys.IsKeyDown(Keys.L);
+                bool podLaunch = Pressed(keys, Keys.F) || Pressed(keys, Keys.H);
+                int previousPodLaunches = simulation.PodLaunches;
                 float previousHealth = simulation.Health;
                 float previousMaxHealth = simulation.MaxHealth;
                 float previousShield = simulation.Shield;
@@ -310,9 +315,10 @@ internal sealed class AisGame : Game
                 int previousBombs = simulation.BombDetonations;
                 bool previousSpread = simulation.Spread;
                 Phase previousPhase = simulation.Phase;
-                simulation.Update(dt, movement, firing, charging, missiles);
+                simulation.Update(dt, movement, firing, charging, missiles, podLaunch);
                 if (!muted && audio != null)
                 {
+                    if (simulation.PodLaunches > previousPodLaunches) audio.Charge();
                     if (firing && simulation.Phase is Phase.Flight or Phase.Boss && soundTimer <= 0) { audio.Fire(); soundTimer = 0.16f; }
                     if (simulation.Health < previousHealth || simulation.Shield < previousShield) audio.Impact();
                     if (simulation.Health > previousHealth || simulation.MaxHealth > previousMaxHealth || simulation.Shield > previousShield || simulation.UnlockedWeapons > previousWeapons || simulation.Power > previousPower || simulation.Drones > previousDrones || (!previousSpread && simulation.Spread)) audio.Pickup();
@@ -323,6 +329,11 @@ internal sealed class AisGame : Game
                     if (simulation.BombDetonations > previousBombs) audio.Explosion();
                     if (previousPhase != Phase.Destruction && simulation.Phase == Phase.Destruction) audio.Victory();
                 }
+                // Screen shake: small on kills, stronger on hits, heavy while a boss breaks apart
+                if (simulation.Kills > previousKills) AddShake(1.6f);
+                if (simulation.BombDetonations > previousBombs) AddShake(3f);
+                if (simulation.Health < previousHealth || simulation.Shield < previousShield) AddShake(5f);
+                if (simulation.Phase == Phase.Destruction) AddShake(2.5f + 1.5f * MathF.Sin(simulation.DestructionTime * 9));
                 if (simulation.Phase == Phase.Boss && !warnedBoss) { audio?.SetBoss(true); if (!muted) audio?.Warning(); warnedBoss = true; screenTime = 0; }
                 if (simulation.Phase == Phase.Victory) { audio?.SetBoss(false); if (!muted) audio?.Victory(); ChangeScreen(Screen.Deployment); }
                 if (simulation.Phase == Phase.Defeat) { audio?.SetBoss(false); if (!muted) audio?.Warning(); ChangeScreen(Screen.GameOver); }
@@ -348,8 +359,10 @@ internal sealed class AisGame : Game
             case Screen.GameOver:
                 if (Pressed(keys, Keys.R) || Pressed(keys, Keys.Enter))
                 {
+                    // Restart the mission with the weapons held at death; score and hull reset
+                    PlayerLoadout retry = simulation.CaptureLoadout().RetryFrom(checkpoint);
                     simulation = new Simulation(levelIndex);
-                    simulation.RestoreLoadout(checkpoint);
+                    simulation.RestoreLoadout(retry);
                     audio?.SetBoss(false);
                     warnedBoss = false;
                     ChangeScreen(Screen.Briefing);
@@ -376,8 +389,7 @@ internal sealed class AisGame : Game
     {
         GraphicsDevice.SetRenderTarget(canvas);
         GraphicsDevice.Clear(Ink);
-        batch.Begin(samplerState: SamplerState.LinearClamp, blendState: BlendState.AlphaBlend,
-            transformMatrix: Matrix.CreateScale(2f, 2f, 1f));
+        BeginCanvas(BlendState.AlphaBlend);
         DrawBackground(simulation.Level, screen is Screen.Title or Screen.Ending ? clock * 0.5f : clock);
         switch (screen)
         {
@@ -392,6 +404,7 @@ internal sealed class AisGame : Game
             case Screen.Ending: DrawEnding(); break;
         }
         batch.End();
+        BuildBloom();
 
         GraphicsDevice.SetRenderTarget(null);
         GraphicsDevice.Clear(Color.Black);
@@ -399,11 +412,10 @@ internal sealed class AisGame : Game
         int height = GraphicsDevice.PresentationParameters.BackBufferHeight;
         float scale = Math.Min(width / (float)Simulation.Width, height / (float)Simulation.Height);
         var destination = new Rectangle((int)((width - Simulation.Width * scale) / 2), (int)((height - Simulation.Height * scale) / 2), (int)(Simulation.Width * scale), (int)(Simulation.Height * scale));
-        batch.Begin(samplerState: SamplerState.LinearClamp);
-        batch.Draw(canvas, destination, Color.White);
-        batch.End();
+        PresentCanvas(destination);
         base.Draw(gameTime);
     }
+
 
     private void DrawBackground(Level level, float time)
     {
@@ -433,25 +445,28 @@ internal sealed class AisGame : Game
         {
             float x = ((i * 260 - time * 6) % 1300 + 1300) % 1300 - 170;
             float y = 95 + i * 57 % 190;
-            Color haze = level.Haze * (0.08f + i % 3 * 0.035f);
-            art.Ellipse(x, y, 150, 24, haze);
-            art.Ellipse(x + 70, y + 9, 105, 17, haze * 0.85f);
+            Color haze = level.Haze * (0.16f + i % 3 * 0.06f);
+            art.Glow(new Vector2(x, y), 190, 34, haze);
+            art.Glow(new Vector2(x + 70, y + 9), 130, 24, haze * 0.85f);
         }
 
         // Soft light shafts falling from above
         for (int i = 0; i < 3; i++)
         {
             float x = ((i * 390 + 120 - time * 13) % 1300 + 1300) % 1300 - 160;
-            for (int band = 0; band < 7; band++)
-                art.Box(x + band * 14, 63 + band * 44, 56, 44, level.Accent * (0.035f - band * 0.004f));
+            art.GlowLine(new Vector2(x, 30), new Vector2(x + 120, 420), 64, PixelArt.Additive(level.Accent, 0.08f));
         }
 
-        // Two parallax silhouette layers on the horizon: ridges or tech towers per world
+        // Two parallax silhouette layers on the horizon: ridges or tech towers per world,
+        // shaded from a hazy lit top to a dark base with a thin rim light
         for (int layer = 0; layer < 2; layer++)
         {
             float speed = 11 + layer * 9;
             float baseY = 442 - layer * 26;
-            Color ridge = Color.Lerp(level.Sky, new Color(8, 10, 22), 0.5f + layer * 0.22f) * (0.55f + layer * 0.3f);
+            float opacity = 0.55f + layer * 0.3f;
+            Color ridge = Color.Lerp(level.Sky, new Color(8, 10, 22), 0.5f + layer * 0.22f);
+            Color ridgeTop = Color.Lerp(ridge, level.Haze, 0.35f);
+            Color rim = level.Accent * (0.16f + layer * 0.08f);
             for (int i = 0; i < 16; i++)
             {
                 float x = ((i * 95 + layer * 48 - time * speed) % 1250 + 1250) % 1250 - 130;
@@ -461,17 +476,21 @@ internal sealed class AisGame : Game
                     for (int tier = 0; tier < 4; tier++)
                     {
                         float width = 78 - tier * 18;
-                        art.Box(x - width / 2, baseY - h * (tier + 1) / 4f, width, h * (tier + 1) / 4f + 28, ridge);
+                        float top = baseY - h * (tier + 1) / 4f;
+                        art.Gradient(x - width / 2, top, width, h * (tier + 1) / 4f + 28, ridgeTop * opacity, ridge * opacity);
+                        art.Box(x - width / 2, top, width, 1, rim);
                     }
                 }
                 else
                 {
-                    art.Box(x - 24, baseY - h, 48, h + 28, ridge);
-                    art.Box(x - 10, baseY - h - 14, 20, 14, ridge);
-                    art.Box(x - 1, baseY - h - 30, 3, 17, ridge);
+                    art.Gradient(x - 24, baseY - h, 48, h + 28, ridgeTop * opacity, ridge * opacity);
+                    art.Box(x - 24, baseY - h, 48, 1, rim);
+                    art.Box(x - 24, baseY - h, 1, h + 28, rim * 0.6f);
+                    art.Gradient(x - 10, baseY - h - 14, 20, 14, ridgeTop * opacity, ridge * opacity);
+                    art.Box(x - 1, baseY - h - 30, 3, 17, ridge * opacity);
                     if (layer == 1 && ((int)(time * 2) + i) % 5 < 2)
-                        art.Box(x - 2, baseY - h - 32, 4, 4,
-                            new Color(255, 120, 110) * (0.35f + 0.25f * MathF.Sin(time * 7 + i)));
+                        art.Glow(new Vector2(x, baseY - h - 30), 8,
+                            PixelArt.Additive(new Color(255, 120, 110), 0.5f + 0.3f * MathF.Sin(time * 7 + i)));
                 }
             }
         }
@@ -497,38 +516,43 @@ internal sealed class AisGame : Game
         {
             float x = ((i * 130 - time * 48) % 1200 + 1200) % 1200 - 90;
             int d = 8 + i * 29 % 16;
-            art.Box(x, 63, 26, d, Ink * 0.75f);
-            art.Box(x + 4, 63, 18, d - 4, Color.Lerp(level.Haze, Ink, 0.6f) * 0.8f);
+            art.Gradient(x, 57, 26, d + 6, Ink * 0.8f, Color.Lerp(level.Haze, Ink, 0.45f) * 0.85f);
+            art.Box(x, 57, 1, d + 6, level.Accent * 0.15f);
             art.Box(x + 10, 63 + d, 6, 3, level.Accent * 0.3f);
             if (((int)(time * 2) + i) % 4 == 0)
-                art.Ellipse(x + 13, 66 + d, 3, 3, new Color(255, 120, 110) * (0.4f + 0.3f * MathF.Sin(time * 8 + i)));
+                art.Glow(new Vector2(x + 13, 66 + d), 7, PixelArt.Additive(new Color(255, 120, 110), 0.5f + 0.3f * MathF.Sin(time * 8 + i)));
         }
 
-        // Distant city layer behind the main skyline
+        // Distant city layer behind the main skyline: shaded towers with softly lit windows
+        Color farTop = Color.Lerp(Color.Lerp(level.Sky, Ink, 0.55f), level.Haze, 0.2f) * 0.9f;
+        Color farBase = Color.Lerp(level.Sky, Ink, 0.8f) * 0.9f;
         for (int i = 0; i < 20; i++)
         {
             float x = ((i * 64 - time * 20) % 1200 + 1200) % 1200 - 60;
             int h = 26 + i * 41 % 70;
-            Color farCity = Color.Lerp(level.Sky, Ink, 0.72f) * 0.85f;
-            art.Box(x, 470 - h, 40, h + 24, farCity);
+            art.Gradient(x, 470 - h, 40, h + 24, farTop, farBase);
+            art.Box(x, 470 - h, 40, 1, level.Accent * 0.12f);
             for (int w = 0; w < 3; w++)
                 if ((i + w) % 3 != 0)
-                    art.Box(x + 6 + w * 11, 476 - h + (i * 7 + w * 13) % 18, 4, 3, level.Accent * 0.18f);
+                    art.Glow(new Vector2(x + 8 + w * 11, 477 - h + (i * 7 + w * 13) % 18), 4, PixelArt.Additive(level.Accent, 0.35f));
         }
 
-        art.Box(0, 470, 960, 70, Ink * 0.55f);
+        art.Gradient(0, 470, 960, 70, Ink * 0.3f, Ink * 0.75f);
+        Color nearTop = Color.Lerp(Ink, level.Sky, 0.3f) * 0.95f;
         for (int i = 0; i < 14; i++)
         {
             float x = ((i * 90 - time * 38) % 1100 + 1100) % 1100 - 80;
             int h = 18 + i * 19 % 65;
-            art.Box(x, 500 - h, 52, h + 40, Ink * 0.7f);
-            art.Box(x + 6, 508 - h, 7, 5, level.Accent * 0.35f);
-            art.Box(x + 23, 508 - h, 7, 5, level.Accent * 0.35f);
-            art.Box(x + 6, 521 - h, 7, 5, level.Accent * 0.22f);
+            art.Gradient(x, 500 - h, 52, h + 40, nearTop, Ink * 0.9f);
+            art.Box(x, 500 - h, 52, 1, level.Accent * 0.2f);
+            art.Box(x, 500 - h, 1, h + 40, level.Accent * 0.1f);
+            art.Glow(new Vector2(x + 9.5f, 510.5f - h), 6, 4, PixelArt.Additive(level.Accent, 0.55f));
+            art.Glow(new Vector2(x + 26.5f, 510.5f - h), 6, 4, PixelArt.Additive(level.Accent, 0.55f));
+            art.Glow(new Vector2(x + 9.5f, 523.5f - h), 6, 4, PixelArt.Additive(level.Accent, 0.35f));
             // Rooftop beacons and antennas on the near skyline
             art.Box(x + 24, 492 - h, 2, 8, Ink * 0.9f);
             if (((int)(time * 3) + i) % 3 == 0)
-                art.Box(x + 23, 490 - h, 4, 3, new Color(255, 130, 115) * 0.6f);
+                art.Glow(new Vector2(x + 25, 491 - h), 7, PixelArt.Additive(new Color(255, 130, 115), 0.8f));
         }
         art.Box(0, 527, 960, 3, level.Accent * 0.4f);
         for (int i = 0; i < 16; i++)
@@ -841,15 +865,15 @@ internal sealed class AisGame : Game
         art.Text("A GAME BY SAHIN OZDEMIR", 480, 243, 2, White, true);
         art.Box(306, 268, 348, 2, simulation.Level.Accent * 0.65f);
         art.Ship(new Vector2(270 + MathF.Sin(clock * 1.5f) * 9, 320), clock, size: 2);
-        art.Drone(new Vector2(205, 285), clock, simulation.Level.Accent);
-        art.Drone(new Vector2(205, 355), clock, simulation.Level.Accent);
+        art.SideDrone(new Vector2(205, 285), clock, simulation.Level.Accent);
+        art.SideDrone(new Vector2(205, 355), clock, simulation.Level.Accent);
         art.Text("THE CLOUD IS UNDER ATTACK.", 365, 295, 2, White);
         art.Text("YOUR MIGRATION STARTS HERE.", 365, 320, 2, Muted);
         if ((int)(clock * 2) % 2 == 0) art.Text("PRESS ENTER FOR NEW GAME", 480, 403, 2, Gold, true);
         if (savedGame is { } save)
             art.Text($"C  CONTINUE MISSION {save.Level + 1} - SCORE {save.Loadout.Score:000000}", 480, 432, 2, White, true);
         art.Text("ARROWS / WASD MOVE    SPACE / J FIRE", 480, 463, 2, White, true);
-        art.Text("K CHARGE    L ROCKETS    P PAUSE    F11 FULLSCREEN    M MUTE", 480, 487, 1, Muted, true);
+        art.Text("K CHARGE    L ROCKETS    F FRONT POD    P PAUSE    F11 FULLSCREEN    M MUTE", 480, 487, 1, Muted, true);
         art.Text("SHIP ART: RSL LABS / SKORPIO / WUBITOG - CC BY SA 3.0", 480, 512, 1, Muted * 0.75f, true);
         if (audioUnavailable) art.Text("AUDIO UNAVAILABLE", 480, 445, 1, Gold, true);
     }
@@ -954,95 +978,61 @@ internal sealed class AisGame : Game
 
     private void DrawPlay()
     {
-        foreach (Pickup pickup in simulation.Pickups)
-        {
-            float x = pickup.Position.X, y = pickup.Position.Y + MathF.Sin(clock * 4) * 3;
-            art.Box(x - 15, y - 15, 30, 30, Ink);
-            art.Frame(x - 15, y - 15, 30, 30, Gold, 2);
-            DrawPickupIcon(pickup.Kind, x, y);
-        }
+        DrawTerrain();
+        foreach (Pickup pickup in simulation.Pickups) DrawPickup(pickup);
         foreach (Actor e in simulation.Enemies)
         {
-            bool warning = simulation.Phase == Phase.Flight && e.Kind is not (4 or 8 or 9 or 12 or 13) &&
+            bool warning = simulation.Phase == Phase.Flight && PixelArt.IsClassicCraft(e.Kind) && Simulation.CanShoot(e) &&
                 e.Position.X <= Simulation.Width - 25 && e.Position.X > simulation.Player.X + 60 &&
                 e.Timer >= 0.6f && e.AttackCooldown < 0.35f;
             art.Enemy(e, simulation.Level.Accent, clock, warning);
         }
         if (simulation.Boss != null)
         {
+            Actor boss = simulation.Boss;
             if (simulation.Phase != Phase.Destruction || (int)(simulation.DestructionTime * 12) % 3 != 0)
             {
-                bosses.Draw(batch, simulation.Boss, levelIndex, clock);
-                if (simulation.Boss.HitFlash > 0)
-                    art.Ellipse(simulation.Boss.Position.X, simulation.Boss.Position.Y,
-                        simulation.Boss.Radius * 0.9f, simulation.Boss.Radius * 0.7f,
-                        Color.White * (simulation.Boss.HitFlash * 1.6f));
-                if (simulation.Phase == Phase.Boss) DrawBossWeapons();
+                var look = new BossLook(simulation.BossCharge, boss.HitFlash, simulation.BossEnraged, simulation.BossCritical,
+                    simulation.BossEnraged ? new Color(255, 105, 104) : simulation.Level.Accent,
+                    simulation.Phase == Phase.Destruction ? simulation.DestructionTime / 3 : 0);
+                if (simulation.Phase == Phase.Boss) DrawBossLimbs();
+                bosses.Draw(batch, art, boss, levelIndex, clock, look);
+                if (simulation.Phase == Phase.Boss)
+                {
+                    DrawBossGuns();
+                    DrawBossWeapons();
+                }
             }
             if (simulation.Phase == Phase.Destruction)
             {
-                float radius = 30 + simulation.DestructionTime * 36;
-                art.Ellipse(simulation.Boss.Position.X, simulation.Boss.Position.Y, radius, radius * 0.8f,
-                    simulation.Level.Accent * (0.18f * (1 - simulation.DestructionTime / 3)));
+                float radius = 30 + simulation.DestructionTime * 46;
+                art.Glow(boss.Position, radius * 1.6f, radius * 1.3f,
+                    PixelArt.Additive(simulation.Level.Accent, 0.6f * (1 - simulation.DestructionTime / 3)));
+                art.Glow(boss.Position, radius * 0.5f, PixelArt.Additive(Color.White, 0.7f * (1 - simulation.DestructionTime / 3)));
             }
         }
         foreach (Shot shot in simulation.Shots)
         {
-            if (shot.Friendly)
-            {
-                if (shot.Kind == ShotKind.Homing)
-                {
-                    DrawMissile(shot, simulation.Level.Accent);
-                }
-                else if (shot.Kind == ShotKind.Wave)
-                {
-                    // R-Type style counter-air lasers: the dual beams braid in red and blue
-                    Color laser = shot.WavePhase > 1 ? new Color(255, 84, 96) : new Color(96, 180, 255);
-                    DrawSineLaser(shot, laser);
-                }
-                else if (shot.Radius > 8)
-                {
-                    art.Ellipse(shot.Position.X - 8, shot.Position.Y, shot.Radius * 2, shot.Radius * 1.5f, simulation.Level.Accent * 0.28f);
-                    art.Ellipse(shot.Position.X, shot.Position.Y, shot.Radius, shot.Radius, simulation.Level.Accent);
-                    art.Ellipse(shot.Position.X + 3, shot.Position.Y, shot.Radius * 0.5f, shot.Radius * 0.5f, White);
-                }
-                else if (shot.Radius > 5)
-                {
-                    art.Line(shot.Position - new Vector2(26, 0), shot.Position + new Vector2(8, 0), 9, simulation.Level.Accent * 0.35f);
-                    art.Line(shot.Position - new Vector2(22, 0), shot.Position + new Vector2(8, 0), 3, White);
-                }
-                else
-                {
-                    art.Ellipse(shot.Position.X - 4, shot.Position.Y, 18, 8, simulation.Level.Accent * 0.22f);
-                    art.Box(shot.Position.X - 14, shot.Position.Y - 2, 22, 4, simulation.Level.Accent);
-                    art.Ellipse(shot.Position.X + 3, shot.Position.Y, 8, 3, White);
-                }
-            }
-            else
-            {
-                DrawHostileShot(shot);
-            }
+            if (shot.Friendly) DrawFriendlyShot(shot);
+            else DrawHostileShot(shot);
         }
-        for (int i = 0; i < simulation.Drones; i++)
-            art.Drone(simulation.Player + Simulation.DroneOffset(i), clock, simulation.Level.Accent);
-        if (simulation.Shield > 0)
-        {
-            art.Ellipse(simulation.Player.X, simulation.Player.Y, 49, 35, simulation.Level.Accent * 0.12f);
-            art.Ellipse(simulation.Player.X, simulation.Player.Y, 40, 28, simulation.Level.Accent * 0.08f);
-        }
+        DrawEscorts();
+        if (simulation.Shield > 0) DrawShieldBubble();
         art.Ship(simulation.Player, clock, simulation.Invulnerable > 0);
         if (simulation.Charge > 0)
         {
             float radius = 4 + simulation.Charge * 5;
-            art.Ellipse(simulation.Player.X + 31, simulation.Player.Y, radius * 2, radius * 2, simulation.Level.Accent * 0.22f);
-            art.Ellipse(simulation.Player.X + 31, simulation.Player.Y, radius, radius, White * 0.9f);
+            var nose = new Vector2(simulation.Player.X + 31, simulation.Player.Y);
+            art.Glow(nose, radius * 3, PixelArt.Additive(simulation.Level.Accent, 0.7f));
+            art.Sphere(nose, radius, Color.Lerp(simulation.Level.Accent, White, 0.6f), 1.2f);
         }
-        foreach (Particle particle in simulation.Particles)
-        {
-            float fade = Math.Clamp(particle.Life / particle.MaxLife, 0, 1);
-            art.Ellipse(particle.Position.X, particle.Position.Y, particle.Size * 2, particle.Size * 2, particle.Color * (fade * 0.18f));
-            art.Box(particle.Position.X, particle.Position.Y, particle.Size, particle.Size, particle.Color * fade);
-        }
+        // Explosion sparks add light instead of painting over the scene
+        batch.End();
+        BeginCanvas(BlendState.Additive);
+        DrawParticles();
+        batch.End();
+        BeginCanvas(BlendState.AlphaBlend);
+        DrawVignette();
         DrawHud();
         if (levelIndex == 0 && simulation.Time >= 78 && simulation.Time < 84 && simulation.Phase == Phase.Flight)
         {
@@ -1067,65 +1057,34 @@ internal sealed class AisGame : Game
         Actor boss = simulation.Boss!;
         Color glow = simulation.BossEnraged ? new Color(255, 105, 104) : simulation.Level.Accent;
         float pulse = 0.6f + 0.4f * MathF.Sin(boss.Timer * 4);
-        art.Ellipse(boss.Position.X, boss.Position.Y, 32, 32, glow * 0.2f);
-        art.Ellipse(boss.Position.X, boss.Position.Y, 19, 19, Ink);
-        art.Ellipse(boss.Position.X, boss.Position.Y, 13 + pulse * 3, 13 + pulse * 3, glow * 0.8f);
-        art.Ellipse(boss.Position.X - 3, boss.Position.Y - 3, 5, 5, White);
-        for (int i = 0; i < 4; i++)
+        // The reactor eye: a lit lens in an armored socket, ringed by orbiting shield nodes
+        art.Glow(boss.Position, 46 + pulse * 10, PixelArt.Additive(glow, 0.45f));
+        art.Sphere(boss.Position, 21, new Color(46, 50, 66), 0.7f);
+        art.Sphere(boss.Position, 13 + pulse * 3, Color.Lerp(glow, White, 0.25f), 1.3f);
+        art.Glow(boss.Position - new Vector2(3, 3), 5, PixelArt.Additive(White, 1f));
+        float spin = boss.Timer * (simulation.BossEnraged ? 2.5f : 1.2f);
+        for (int i = 0; i < 6; i++)
         {
-            float angle = boss.Timer * (simulation.BossEnraged ? 2.5f : 1.2f) + i * MathHelper.PiOver2;
-            Vector2 point = boss.Position + new Vector2(MathF.Cos(angle) * 29, MathF.Sin(angle) * 29);
-            art.Box(point.X - 3, point.Y - 3, 6, 6, glow * 0.8f);
+            float angle = spin + i * MathHelper.TwoPi / 6;
+            Vector2 point = boss.Position + new Vector2(MathF.Cos(angle) * 31, MathF.Sin(angle) * 31);
+            art.Sphere(point, 4, glow, 0.8f);
+            art.Glow(point, 7, PixelArt.Additive(glow, 0.5f));
         }
-        // The boss artwork animates by itself; only telegraphs and muzzle flashes are drawn on it
+        // Telegraphs and muzzle flashes sit on the moving gun pods
         for (int side = -1; side <= 1; side += 2)
         {
-            Vector2 gun = simulation.GetBossArmPose(side).Gun;
+            Vector2 muzzle = simulation.BossGunPosition(side);
             float charge = simulation.BossCharge;
             if (charge > 0)
             {
-                art.Ellipse(gun.X - 30, gun.Y, 7 + charge * 22, 7 + charge * 22, glow * (0.12f + charge * 0.18f));
-                art.Ellipse(gun.X - 30, gun.Y, 3 + charge * 6, 3 + charge * 6, glow);
+                art.Glow(muzzle, 10 + charge * 30, PixelArt.Additive(glow, 0.3f + charge * 0.5f));
+                art.Glow(muzzle, 3 + charge * 7, PixelArt.Additive(White, 0.5f + charge * 0.5f));
             }
             if (simulation.BossMuzzleFlash > 0)
             {
-                art.Ellipse(gun.X - 31, gun.Y, 20, 12, glow * 0.45f);
-                art.Ellipse(gun.X - 33, gun.Y, 11, 6, White);
+                art.Glow(muzzle - new Vector2(4, 0), 28, 16, PixelArt.Additive(glow, 0.9f));
+                art.Glow(muzzle - new Vector2(4, 0), 12, 7, PixelArt.Additive(White, 1f));
             }
-        }
-    }
-
-    private void DrawHostileShot(Shot shot)
-    {
-        float x = shot.Position.X, y = shot.Position.Y;
-        Color red = new(255, 100, 128);
-        switch (shot.Kind)
-        {
-            case ShotKind.Mine:
-                Color mine = shot.Age > 0.95f && (int)(clock * 14) % 2 == 0 ? White : new Color(255, 147, 80);
-                art.Ellipse(x, y, 23, 23, mine * 0.18f);
-                art.Ellipse(x, y, 13, 13, new Color(64, 37, 47));
-                art.Frame(x - 9, y - 9, 18, 18, mine, 2);
-                art.Ellipse(x, y, 5, 5, mine);
-                art.Box(x - 2, y - 17, 4, 5, mine);
-                art.Box(x - 2, y + 12, 4, 5, mine);
-                break;
-            case ShotKind.Homing:
-                DrawMissile(shot, red);
-                break;
-            case ShotKind.Wave:
-                DrawSineLaser(shot, simulation.Level.Accent);
-                break;
-            case ShotKind.Shard:
-                art.Ellipse(x, y, 11, 11, new Color(255, 189, 92) * 0.22f);
-                art.Box(x - 5, y - 5, 10, 10, new Color(255, 174, 85));
-                art.Box(x - 2, y - 2, 4, 4, White);
-                break;
-            default:
-                art.Ellipse(x, y, 11, 11, red * 0.25f);
-                art.Ellipse(x, y, 6, 6, red);
-                art.Ellipse(x - 1, y - 1, 3, 3, new Color(255, 232, 179));
-                break;
         }
     }
 
@@ -1134,11 +1093,11 @@ internal sealed class AisGame : Game
         Vector2 heading = shot.Velocity;
         if (heading.LengthSquared() > 0) heading.Normalize();
         Vector2 side = new(-heading.Y, heading.X);
-        art.Line(shot.Position - heading * 30, shot.Position - heading * 7, 8, color * 0.35f);
-        art.Line(shot.Position - heading * 13, shot.Position + heading * 8, 11, Ink);
-        art.Line(shot.Position - heading * 11, shot.Position + heading * 7, 7, color);
-        art.Line(shot.Position - heading * 10 - side * 7, shot.Position - heading * 4 + side * 7, 3, color);
-        art.Ellipse(shot.Position.X + heading.X * 7, shot.Position.Y + heading.Y * 7, 3, 3, White);
+        art.GlowLine(shot.Position - heading * 34, shot.Position - heading * 8, 7, PixelArt.Additive(new Color(255, 170, 90), 0.8f));
+        art.Glow(shot.Position - heading * 11, 5, PixelArt.Additive(new Color(255, 240, 200), 1f));
+        art.Line(shot.Position - heading * 10 - side * 7, shot.Position - heading * 4 + side * 7, 3, PixelArt.Shade(color, 0.7f));
+        art.Tube(shot.Position - heading * 12, shot.Position + heading * 8, 7, Color.Lerp(color, new Color(180, 184, 200), 0.5f));
+        art.Sphere(shot.Position + heading * 7, 3, color, 1f);
     }
 
     private void DrawSineLaser(Shot shot, Color color)
@@ -1154,14 +1113,14 @@ internal sealed class AisGame : Game
             Vector2 point = shot.Position - shot.Velocity * elapsed
                 + Simulation.LaserOffset(shot, shot.Age - elapsed) - Simulation.LaserOffset(shot, shot.Age);
             float taper = 0.4f + 0.6f * (1 - (i - 1) / (float)segments);
-            art.Line(previous, point, (ribbon ? 13 : 9) * taper, color * (ribbon ? 0.35f : 0.3f));
-            art.Line(previous, point, (ribbon ? 6 : 3) * taper, color);
+            art.GlowLine(previous, point, (ribbon ? 11 : 8) * taper, PixelArt.Additive(color, 0.55f));
+            art.Line(previous, point, (ribbon ? 5 : 3) * taper, color);
             if (ribbon && i <= segments / 3)
                 art.Line(previous, point, 2, Color.Lerp(color, Color.White, 0.75f));
             previous = point;
         }
-        art.Ellipse(shot.Position.X, shot.Position.Y, ribbon ? 6 : 4, ribbon ? 6 : 4, White);
-        if (ribbon) art.Ellipse(shot.Position.X, shot.Position.Y, 11, 11, color * 0.35f);
+        art.Glow(shot.Position, ribbon ? 14 : 9, PixelArt.Additive(color, 0.7f));
+        art.Glow(shot.Position, ribbon ? 5 : 3.5f, PixelArt.Additive(White, 1f));
     }
 
     private void DrawHud()
@@ -1172,10 +1131,11 @@ internal sealed class AisGame : Game
         art.Box(0, 49, 960, 2, simulation.Level.Accent * 0.5f);
         art.Text("HULL", 18, 12, 2, White);
         art.Box(84, 12, 153, 14, new Color(35, 51, 65));
-        art.Box(86, 14, 149 * simulation.Health / simulation.MaxHealth, 10, simulation.Health > simulation.MaxHealth * 0.3f ? simulation.Level.Accent : new Color(255, 103, 118));
+        Color hull = simulation.Health > simulation.MaxHealth * 0.3f ? simulation.Level.Accent : new Color(255, 103, 118);
+        art.Gradient(86, 14, 149 * simulation.Health / simulation.MaxHealth, 10, PixelArt.Shade(hull, 1.35f), PixelArt.Shade(hull, 0.65f));
         art.Frame(84, 12, 153, 14, simulation.Level.Accent * 0.65f, 1);
         art.Text($"{(int)Math.Ceiling(simulation.Health)}", 243, 15, 1, White);
-        art.Text($"P{simulation.Power} D{simulation.Drones}" + (simulation.Spread ? " S" : ""), 18, 32, 1, Gold);
+        art.Text($"P{simulation.Power} D{Math.Min(simulation.Drones, 2)}" + (simulation.HasPod ? "+POD" : "") + (simulation.Spread ? " S" : ""), 18, 32, 1, Gold);
         art.Text(simulation.UnlockedWeapons >= 4 ? simulation.MissileCooldown <= 0 ? "MSL READY" : "MSL RELOAD" : "MSL LOCKED",
             293, 35, 1, simulation.UnlockedWeapons >= 4 ? simulation.Level.Accent : Muted);
         art.Text("CHG", 102, 32, 1, Muted);
@@ -1188,7 +1148,7 @@ internal sealed class AisGame : Game
         if (simulation.Boss != null)
         {
             art.Box(275, 59, 410, 15, Ink * 0.9f);
-            art.Box(278, 62, 404 * Math.Max(0, simulation.Boss.Health / simulation.BossMaxHealth), 9, new Color(255, 109, 125));
+            art.Gradient(278, 62, 404 * Math.Max(0, simulation.Boss.Health / simulation.BossMaxHealth), 9, new Color(255, 160, 170), new Color(190, 60, 80));
             art.Text("BOSS", 223, 60, 1, White);
             if (simulation.BossCritical) art.Text("CRITICAL", 706, 60, 1, new Color(255, 110, 125));
             else if (simulation.BossEnraged) art.Text("ENRAGED", 706, 60, 1, new Color(255, 110, 125));
@@ -1272,13 +1232,14 @@ internal sealed class AisGame : Game
             { "SPACE / J", "FIRE ALL GUNS" },
             { "HOLD K", "CHARGE SHOT" },
             { "HOLD L", "ROCKETS (WHEN FOUND)" },
+            { "F / H", "LAUNCH FRONT POD" },
             { "M", "MUTE" },
             { "F11", "FULLSCREEN" }
         };
         for (int i = 0; i < controls.GetLength(0); i++)
         {
-            art.Text(controls[i, 0], 455 - PixelArt.Measure(controls[i, 0], 2), 236 + i * 27, 2, White);
-            art.Text(controls[i, 1], 485, 236 + i * 27, 2, Muted);
+            art.Text(controls[i, 0], 455 - PixelArt.Measure(controls[i, 0], 2), 230 + i * 24, 2, White);
+            art.Text(controls[i, 1], 485, 230 + i * 24, 2, Muted);
         }
         art.Text("FOUND LASERS AND ROCKETS COMBINE INTO YOUR FIRE", 480, 408, 1, Gold, true);
     }
@@ -1289,7 +1250,7 @@ internal sealed class AisGame : Game
         Panel(230, 150, 500, 240, new Color(255, 110, 125));
         art.Text("SHIP LOST", 480, 187, 4, White, true);
         art.Text("THE MIGRATION IS NOT OVER", 480, 250, 2, Muted, true);
-        art.Text("ENTER / R TO RETRY MISSION", 480, 300, 2, Gold, true);
+        art.Text("ENTER / R TO RETRY WITH YOUR WEAPONS", 480, 300, 2, Gold, true);
         art.Text("ESC TO RETURN TO TITLE", 480, 333, 2, Muted, true);
     }
 
