@@ -15,6 +15,9 @@ internal sealed partial class AisGame : Game
     private readonly bool previewEnding;
     // Development preview: start at the finale boss's approach with the stripped finale loadout, without touching the save
     private readonly bool previewFinale;
+    // Development preview: cycle through every boss fight with the hull kept full, without touching the save
+    private readonly bool previewBosses;
+    private int showcaseLevel;
     private SpriteBatch batch = null!;
     private RenderTarget2D canvas = null!;
     private PixelArt art = null!;
@@ -42,11 +45,12 @@ internal sealed partial class AisGame : Game
     private static readonly Color Muted = new(139, 173, 190);
     private static readonly Color Gold = new(255, 207, 123);
 
-    public AisGame(bool smokeTest = false, bool previewEnding = false, bool previewFinale = false)
+    public AisGame(bool smokeTest = false, bool previewEnding = false, bool previewFinale = false, bool previewBosses = false)
     {
         this.smokeTest = smokeTest;
         this.previewEnding = previewEnding;
         this.previewFinale = previewFinale;
+        this.previewBosses = previewBosses;
         graphics = new GraphicsDeviceManager(this)
         {
             PreferredBackBufferWidth = 1440,
@@ -179,7 +183,7 @@ internal sealed partial class AisGame : Game
         }
         checkpoint = simulation.CaptureLoadout();
         // Completing a level persists the run so it can be continued later
-        if (carryUpgrades && !smokeTest)
+        if (carryUpgrades && !smokeTest && !previewBosses)
         {
             SaveGame.Write(levelIndex, checkpoint);
             savedGame = (levelIndex, checkpoint);
@@ -208,6 +212,25 @@ internal sealed partial class AisGame : Game
         ChangeScreen(Screen.Briefing);
     }
 
+    // Shows each boss for about twelve seconds, then moves on to the next one, the finale included
+    private void ShowcaseBosses()
+    {
+        if (screen == Screen.Paused) return;
+        if (screen == Screen.Playing && simulation.Phase is Phase.Flight or Phase.Boss
+            && simulation.Time < Simulation.FlightDuration + 13)
+        {
+            simulation.Health = simulation.MaxHealth;
+            return;
+        }
+        levelIndex = showcaseLevel;
+        showcaseLevel = (showcaseLevel + 1) % Levels.All.Length;
+        simulation = new Simulation(levelIndex) { Time = Simulation.FlightDuration - 1 };
+        audio?.SetLevel(levelIndex);
+        audio?.SetBoss(false);
+        warnedBoss = false;
+        ChangeScreen(Screen.Playing);
+    }
+
     protected override void Update(GameTime gameTime)
     {
         float dt = Math.Min((float)gameTime.ElapsedGameTime.TotalSeconds, 0.05f);
@@ -215,6 +238,7 @@ internal sealed partial class AisGame : Game
         screenTime += dt;
         UpdateShake(dt);
         KeyboardState keys = Keyboard.GetState();
+        if (previewBosses) ShowcaseBosses();
         if (smokeTest)
         {
             if (clock > 7.1f) Exit();
@@ -384,7 +408,7 @@ internal sealed partial class AisGame : Game
                     if (destroyed)
                     {
                         // The run is complete: clear the saved progress
-                        if (!smokeTest && !previewEnding && !previewFinale) SaveGame.Clear();
+                        if (!smokeTest && !previewEnding && !previewFinale && !previewBosses) SaveGame.Clear();
                         savedGame = null;
                         ChangeScreen(Screen.Ending);
                     }

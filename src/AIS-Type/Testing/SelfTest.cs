@@ -459,6 +459,9 @@ internal static class SelfTest
         Check(BossSprites.Files.Distinct().Count() == BossSprites.Files.Length, "no two missions share a boss image");
         foreach (string file in BossSprites.Files)
             Check(File.Exists(Path.Combine(AppContext.BaseDirectory, "Content", "Bosses", file)), "boss image " + file + " exists");
+        // ...and its own kind of limbs
+        var limbStyles = Enumerable.Range(0, Levels.FinaleIndex).Select(level => new Simulation(level).LimbStyle).ToList();
+        Check(limbStyles.Distinct().Count() == Levels.FinaleIndex, "no two missions share a limb style");
         ShotKind[] signature =
         [
             ShotKind.Bolt, ShotKind.Bolt, ShotKind.Mine, ShotKind.Wave,

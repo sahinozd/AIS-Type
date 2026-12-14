@@ -78,7 +78,7 @@ dotnet run --project .\src\AIS-Type -- --self-test
 dotnet run --project .\src\AIS-Type -- --smoke-test
 ```
 
-The self-test exercises the simulation without opening a window. The smoke test opens a window, renders several screens, and exits automatically. To jump straight to the final boss, Open Terrormetry, run `dotnet run --project .\src\AIS-Type -- --finale`. To watch the finale's destruction scene and the closing movie without playing, use `--ending` instead. Neither option touches your saved progress.
+The self-test exercises the simulation without opening a window. The smoke test opens a window, renders several screens, and exits automatically. To jump straight to the final boss, Open Terrormetry, run `dotnet run --project .\src\AIS-Type -- --finale`. To watch the finale's destruction scene and the closing movie without playing, use `--ending` instead. To watch every boss fight in turn, about twelve seconds each with your hull kept full, use `--bosses`. None of these options touch your saved progress.
 
 ---
 
