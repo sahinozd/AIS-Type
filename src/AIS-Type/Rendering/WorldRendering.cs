@@ -98,6 +98,7 @@ internal sealed partial class AisGame
             PickupKind.Drone => new Color(110, 220, 255),
             PickupKind.Weapon => new Color(200, 120, 255),
             PickupKind.Shield => new Color(96, 170, 255),
+            PickupKind.Missile => new Color(255, 130, 90),
             _ => Gold
         };
         art.Glow(p, 32, PixelArt.Additive(tone, 0.4f + 0.15f * MathF.Sin(clock * 5)));
@@ -129,9 +130,8 @@ internal sealed partial class AisGame
         }
         if (shot.Radius > 8)
         {
-            art.Glow(p, shot.Radius * 3.2f, PixelArt.Additive(accent, 0.75f));
-            art.Sphere(p, shot.Radius, Color.Lerp(accent, Color.White, 0.45f), 1.2f);
-            art.Glow(p, shot.Radius * 0.7f, PixelArt.Additive(Color.White, 1f));
+            // The charged shot: its size tells how long it was charged
+            DrawPlasmaOrb(p, shot.Radius, Math.Clamp((shot.Radius - 8) / 55, 0, 1), shot.Velocity, shot.GetHashCode() % 97);
             return;
         }
         Vector2 dir = shot.Velocity.LengthSquared() > 1 ? Vector2.Normalize(shot.Velocity) : Vector2.UnitX;
@@ -235,52 +235,4 @@ internal sealed partial class AisGame
     // Mechanical limbs carry the boss's guns and energy fins: they move with the pose the
     // simulation uses for hits and muzzles, so what is seen is what collides
     private Color BossGlow => simulation.BossEnraged ? new Color(255, 105, 104) : simulation.Level.Accent;
-    private Color BossArmMetal => Color.Lerp(new Color(112, 118, 138), bosses.Palette(levelIndex), 0.6f);
-
-    // Limbs are drawn behind the hull artwork, so only the parts that reach out are seen
-    private void DrawBossLimbs()
-    {
-        Actor boss = simulation.Boss!;
-        Color glow = BossGlow, metal = BossArmMetal;
-        for (int side = -1; side <= 1; side += 2)
-        {
-            BossArmPose arm = simulation.GetBossArmPose(side);
-            float fin = 0.45f + 0.2f * MathF.Sin(boss.Timer * 5 + side);
-            // Energy fin: a glowing blade from the elbow to the wing tip
-            Vector2 along = arm.WingTip - arm.Elbow;
-            Vector2 across = along.LengthSquared() > 1 ? Vector2.Normalize(new Vector2(-along.Y, along.X)) * 9 : Vector2.Zero;
-            art.GlowLine(arm.Elbow, arm.WingTip, 26, PixelArt.Additive(glow, fin * 0.6f));
-            art.Tube(arm.Elbow + across, arm.WingTip, 7, PixelArt.Shade(metal, 1.05f));
-            art.Tube(arm.Elbow - across, arm.WingTip, 5, PixelArt.Shade(metal, 0.8f));
-            art.GlowLine(arm.Elbow, arm.WingTip, 3, PixelArt.Additive(Color.Lerp(glow, Color.White, 0.5f), fin + 0.3f));
-            art.Glow(arm.WingTip, 10, PixelArt.Additive(glow, 1f));
-            // Armored upper arm with a bright hydraulic piston, and a heavy forearm
-            art.Tube(arm.Shoulder, arm.Elbow, 24, PixelArt.Shade(metal, 0.75f));
-            art.Tube(arm.Shoulder, arm.Elbow, 9, PixelArt.Shade(metal, 1.35f));
-            art.Tube(arm.Elbow, arm.Gun, 18, PixelArt.Shade(metal, 0.9f));
-            for (int band = 1; band <= 2; band++)
-            {
-                Vector2 at = Vector2.Lerp(arm.Elbow, arm.Gun, band / 3f);
-                art.Glow(at, 5, PixelArt.Additive(glow, 0.7f));
-            }
-            art.Sphere(arm.Elbow, 15, PixelArt.Shade(metal, 1.05f));
-            art.Glow(arm.Elbow, 5, PixelArt.Additive(glow, 0.8f));
-        }
-    }
-
-    // Gun pods ride on top of the artwork and kick back when they fire
-    private void DrawBossGuns()
-    {
-        Color glow = BossGlow, metal = BossArmMetal;
-        float recoil = simulation.BossMuzzleFlash > 0 ? simulation.BossMuzzleFlash / 0.12f * 7 : 0;
-        for (int side = -1; side <= 1; side += 2)
-        {
-            Vector2 gun = simulation.GetBossArmPose(side).Gun + new Vector2(recoil, 0);
-            art.Tube(gun + new Vector2(0, -5), gun + new Vector2(-30, -5), 7, new Color(84, 92, 110));
-            art.Tube(gun + new Vector2(0, 5), gun + new Vector2(-30, 5), 7, new Color(84, 92, 110));
-            art.Tube(gun + new Vector2(-22, 0), gun + new Vector2(-33, 0), 22, new Color(62, 68, 84));
-            art.Sphere(gun, 19, 15, Color.Lerp(metal, glow, 0.15f));
-            art.Glow(gun + new Vector2(5, -3), 5, PixelArt.Additive(glow, 1f));
-        }
-    }
 }

@@ -15,6 +15,9 @@ internal sealed partial class AisGame : Game
     private readonly bool previewEnding;
     // Development preview: start at the finale boss's approach with the stripped finale loadout, without touching the save
     private readonly bool previewFinale;
+    // Development preview: cycle through every boss fight with the hull kept full, without touching the save
+    private readonly bool previewBosses;
+    private int showcaseLevel;
     private SpriteBatch batch = null!;
     private RenderTarget2D canvas = null!;
     private PixelArt art = null!;
@@ -42,11 +45,12 @@ internal sealed partial class AisGame : Game
     private static readonly Color Muted = new(139, 173, 190);
     private static readonly Color Gold = new(255, 207, 123);
 
-    public AisGame(bool smokeTest = false, bool previewEnding = false, bool previewFinale = false)
+    public AisGame(bool smokeTest = false, bool previewEnding = false, bool previewFinale = false, bool previewBosses = false)
     {
         this.smokeTest = smokeTest;
         this.previewEnding = previewEnding;
         this.previewFinale = previewFinale;
+        this.previewBosses = previewBosses;
         graphics = new GraphicsDeviceManager(this)
         {
             PreferredBackBufferWidth = 1440,
@@ -179,7 +183,7 @@ internal sealed partial class AisGame : Game
         }
         checkpoint = simulation.CaptureLoadout();
         // Completing a level persists the run so it can be continued later
-        if (carryUpgrades && !smokeTest)
+        if (carryUpgrades && !smokeTest && !previewBosses)
         {
             SaveGame.Write(levelIndex, checkpoint);
             savedGame = (levelIndex, checkpoint);
@@ -208,6 +212,25 @@ internal sealed partial class AisGame : Game
         ChangeScreen(Screen.Briefing);
     }
 
+    // Shows each boss for about twelve seconds, then moves on to the next one, the finale included
+    private void ShowcaseBosses()
+    {
+        if (screen == Screen.Paused) return;
+        if (screen == Screen.Playing && simulation.Phase is Phase.Flight or Phase.Boss
+            && simulation.Time < Simulation.FlightDuration + 13)
+        {
+            simulation.Health = simulation.MaxHealth;
+            return;
+        }
+        levelIndex = showcaseLevel;
+        showcaseLevel = (showcaseLevel + 1) % Levels.All.Length;
+        simulation = new Simulation(levelIndex) { Time = Simulation.FlightDuration - 1 };
+        audio?.SetLevel(levelIndex);
+        audio?.SetBoss(false);
+        warnedBoss = false;
+        ChangeScreen(Screen.Playing);
+    }
+
     protected override void Update(GameTime gameTime)
     {
         float dt = Math.Min((float)gameTime.ElapsedGameTime.TotalSeconds, 0.05f);
@@ -215,6 +238,7 @@ internal sealed partial class AisGame : Game
         screenTime += dt;
         UpdateShake(dt);
         KeyboardState keys = Keyboard.GetState();
+        if (previewBosses) ShowcaseBosses();
         if (smokeTest)
         {
             if (clock > 7.1f) Exit();
@@ -242,7 +266,8 @@ internal sealed partial class AisGame : Game
                         Phase = Phase.Boss,
                         BossMaxHealth = 100,
                         Boss = new Actor { Position = new Vector2(790, 270), Radius = 130, Health = 100 },
-                        UnlockedWeapons = 4,
+                        UnlockedWeapons = 3,
+                        Missiles = Simulation.MaxMissiles,
                         Invulnerable = 100
                     };
                     audio?.SetLevel(levelIndex);
@@ -251,7 +276,7 @@ internal sealed partial class AisGame : Game
                         audio?.SetMuted(true);
                         audio?.SetMuted(muted);
                     }
-                    for (int i = 0; i < 44; i++) simulation.Update(0.05f, Vector2.Zero, true, missiles: true);
+                    for (int i = 0; i < 44; i++) simulation.Update(0.05f, Vector2.Zero, true);
                 }
                 screen = Screen.Playing;
                 screenTime = 3;
@@ -334,14 +359,15 @@ internal sealed partial class AisGame : Game
                     (keys.IsKeyDown(Keys.Right) || keys.IsKeyDown(Keys.D) ? 1 : 0) - (keys.IsKeyDown(Keys.Left) || keys.IsKeyDown(Keys.A) ? 1 : 0),
                     (keys.IsKeyDown(Keys.Down) || keys.IsKeyDown(Keys.S) ? 1 : 0) - (keys.IsKeyDown(Keys.Up) || keys.IsKeyDown(Keys.W) ? 1 : 0));
                 bool firing = keys.IsKeyDown(Keys.Space) || keys.IsKeyDown(Keys.J);
-                bool charging = keys.IsKeyDown(Keys.K);
-                bool missiles = keys.IsKeyDown(Keys.L);
+                // Charge with K, or with Left Shift or C so the left hand can charge while the right steers
+                bool charging = keys.IsKeyDown(Keys.K) || keys.IsKeyDown(Keys.LeftShift) || keys.IsKeyDown(Keys.C);
                 bool podLaunch = Pressed(keys, Keys.F) || Pressed(keys, Keys.H);
                 int previousPodLaunches = simulation.PodLaunches;
                 float previousHealth = simulation.Health;
                 float previousMaxHealth = simulation.MaxHealth;
                 float previousShield = simulation.Shield;
                 int previousWeapons = simulation.UnlockedWeapons;
+                int previousRocketStack = simulation.Missiles;
                 int previousPower = simulation.Power, previousDrones = simulation.Drones;
                 int previousKills = simulation.Kills;
                 int previousChargedShots = simulation.ChargedShots;
@@ -350,13 +376,13 @@ internal sealed partial class AisGame : Game
                 int previousBombs = simulation.BombDetonations;
                 bool previousSpread = simulation.Spread;
                 Phase previousPhase = simulation.Phase;
-                simulation.Update(dt, movement, firing, charging, missiles, podLaunch);
+                simulation.Update(dt, movement, firing, charging, podLaunch);
                 if (!muted && audio != null)
                 {
                     if (simulation.PodLaunches > previousPodLaunches) audio.Charge();
                     if (firing && simulation.Phase is Phase.Flight or Phase.Boss && soundTimer <= 0) { audio.Fire(); soundTimer = 0.16f; }
                     if (simulation.Health < previousHealth || simulation.Shield < previousShield) audio.Impact();
-                    if (simulation.Health > previousHealth || simulation.MaxHealth > previousMaxHealth || simulation.Shield > previousShield || simulation.UnlockedWeapons > previousWeapons || simulation.Power > previousPower || simulation.Drones > previousDrones || (!previousSpread && simulation.Spread)) audio.Pickup();
+                    if (simulation.Health > previousHealth || simulation.MaxHealth > previousMaxHealth || simulation.Shield > previousShield || simulation.UnlockedWeapons > previousWeapons || simulation.Missiles > previousRocketStack || simulation.Power > previousPower || simulation.Drones > previousDrones || (!previousSpread && simulation.Spread)) audio.Pickup();
                     if (simulation.Kills > previousKills) audio.Explosion();
                     if (simulation.ChargedShots > previousChargedShots) audio.Charge();
                     if (simulation.MissileLaunches > previousMissiles) audio.Missile();
@@ -384,7 +410,7 @@ internal sealed partial class AisGame : Game
                     if (destroyed)
                     {
                         // The run is complete: clear the saved progress
-                        if (!smokeTest && !previewEnding && !previewFinale) SaveGame.Clear();
+                        if (!smokeTest && !previewEnding && !previewFinale && !previewBosses) SaveGame.Clear();
                         savedGame = null;
                         ChangeScreen(Screen.Ending);
                     }
@@ -908,7 +934,7 @@ internal sealed partial class AisGame : Game
         if (savedGame is { } save)
             art.Text($"C  CONTINUE MISSION {save.Level + 1} - SCORE {save.Loadout.Score:000000}", 480, 432, 2, White, true);
         art.Text("ARROWS / WASD MOVE    SPACE / J FIRE", 480, 463, 2, White, true);
-        art.Text("K CHARGE    L ROCKETS    F FRONT POD    P PAUSE    F11 FULLSCREEN    M MUTE", 480, 487, 1, Muted, true);
+        art.Text("K / SHIFT CHARGE    F FRONT POD    P PAUSE    F11 FULLSCREEN    M MUTE", 480, 487, 1, Muted, true);
         art.Text("SHIP ART: RSL LABS / SKORPIO / WUBITOG - CC BY SA 3.0", 480, 512, 1, Muted * 0.75f, true);
         if (audioUnavailable) art.Text("AUDIO UNAVAILABLE", 480, 445, 1, Gold, true);
     }
@@ -1033,12 +1059,15 @@ internal sealed partial class AisGame : Game
                 if (simulation.IsTerrormetry) terror.Draw(batch, art, simulation, clock, look);
                 else
                 {
-                    if (simulation.Phase == Phase.Boss) DrawBossLimbs();
+                    if (simulation.Phase == Phase.Boss)
+                    {
+                        DrawBossLimbs();
+                        DrawBossGuns();
+                    }
                     bosses.Draw(batch, art, boss, levelIndex, clock, look);
                 }
                 if (simulation.Phase == Phase.Boss && !simulation.IsTerrormetry)
                 {
-                    DrawBossGuns();
                     DrawBossWeapons();
                 }
             }
@@ -1060,10 +1089,10 @@ internal sealed partial class AisGame : Game
         art.Ship(simulation.Player, clock, simulation.Invulnerable > 0);
         if (simulation.Charge > 0)
         {
-            float radius = 4 + simulation.Charge * 5;
-            var nose = new Vector2(simulation.Player.X + 31, simulation.Player.Y);
-            art.Glow(nose, radius * 3, PixelArt.Additive(simulation.Level.Accent, 0.7f));
-            art.Sphere(nose, radius, Color.Lerp(simulation.Level.Accent, White, 0.6f), 1.2f);
+            // The ball grows in front of the nose, where the charged shot will leave from
+            float radius = Simulation.ChargeRadius(simulation.Charge);
+            var ball = new Vector2(simulation.Player.X + 34 + radius, simulation.Player.Y);
+            DrawPlasmaOrb(ball, radius, simulation.Charge / 2, Vector2.Zero, 0);
         }
         // Explosion sparks add light instead of painting over the scene
         batch.End();
@@ -1177,13 +1206,13 @@ internal sealed partial class AisGame : Game
         art.Frame(84, 12, 153, 14, simulation.Level.Accent * 0.65f, 1);
         art.Text($"{(int)Math.Ceiling(simulation.Health)}", 243, 15, 1, White);
         art.Text($"P{simulation.Power} D{Math.Min(simulation.Drones, 2)}" + (simulation.HasPod ? "+POD" : "") + (simulation.Spread ? " S" : ""), 18, 32, 1, Gold);
-        art.Text(simulation.UnlockedWeapons >= 4 ? simulation.MissileCooldown <= 0 ? "MSL READY" : "MSL RELOAD" : "MSL LOCKED",
-            293, 35, 1, simulation.UnlockedWeapons >= 4 ? simulation.Level.Accent : Muted);
+        art.Text(simulation.Missiles > 0 ? $"MSL X{simulation.Missiles} " + (simulation.MissileCooldown <= 0 ? "READY" : "RELOAD") : "MSL NONE",
+            293, 35, 1, simulation.Missiles > 0 ? simulation.Level.Accent : Muted);
         art.Text("CHG", 102, 32, 1, Muted);
         art.Box(126, 32, 109, 6, new Color(35, 51, 65));
         art.Box(127, 33, 107 * simulation.Charge / 2, 4, simulation.Level.Accent);
         art.Text($"SCORE {simulation.Score:000000}", 293, 15, 2, White);
-        art.Text("GUNS" + (simulation.UnlockedWeapons >= 2 ? "+LAS" : "") + (simulation.UnlockedWeapons >= 4 ? "+MSL" : "")
+        art.Text("GUNS" + (simulation.UnlockedWeapons >= 2 ? "+LAS" : "") + (simulation.Missiles > 0 ? "+MSL" : "")
             + $" SH{(int)simulation.Shield:000}", 520, 17, 1, simulation.Level.Accent);
         art.Text($"MISSION {levelIndex + 1}/{Levels.All.Length}", 733, 15, 2, Muted);
         if (simulation.Boss != null)
@@ -1258,6 +1287,14 @@ internal sealed partial class AisGame : Game
                 art.Ellipse(x, y, 7, 7, Ink);
                 art.Ellipse(x, y, 3, 3, White);
                 break;
+            case PickupKind.Missile:
+                // Homing rocket: adds one rocket to every launch
+                art.Box(x - 8, y - 2, 13, 5, White);
+                art.Ellipse(x + 6, y + 0.5f, 3.5f, 2.5f, new Color(255, 120, 90));
+                art.Box(x - 10, y - 5, 4, 3, new Color(255, 120, 90));
+                art.Box(x - 10, y + 3, 4, 3, new Color(255, 120, 90));
+                art.Box(x - 13, y - 1, 3, 3, Gold);
+                break;
         }
     }
 
@@ -1271,8 +1308,7 @@ internal sealed partial class AisGame : Game
         {
             { "ARROWS / WASD", "MOVE" },
             { "SPACE / J", "FIRE ALL GUNS" },
-            { "HOLD K", "CHARGE SHOT" },
-            { "HOLD L", "ROCKETS (WHEN FOUND)" },
+            { "K / SHIFT / C", "HOLD TO CHARGE" },
             { "F / H", "LAUNCH FRONT POD" },
             { "M", "MUTE" },
             { "F11", "FULLSCREEN" }

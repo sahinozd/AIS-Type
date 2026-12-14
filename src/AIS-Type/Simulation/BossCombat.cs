@@ -31,17 +31,6 @@ internal sealed partial class Simulation
         }
     }
 
-    public BossArmPose GetBossArmPose(int side)
-    {
-        if (Boss == null) throw new InvalidOperationException("No boss is present.");
-        float phase = Boss.Timer * (1.35f + LevelIndex * 0.1f) + LevelIndex * 0.6f + side * 0.35f;
-        Vector2 shoulder = Boss.Position + new Vector2(-4, side * 68);
-        Vector2 elbow = shoulder + new Vector2(-42 - 28 * MathF.Sin(phase), side * (49 + 14 * MathF.Cos(phase)));
-        Vector2 gun = elbow + new Vector2(-58 - 18 * MathF.Cos(phase * 1.3f), side * (14 + 17 * MathF.Sin(phase * 1.2f)));
-        Vector2 wingTip = elbow + new Vector2(38 + 22 * MathF.Cos(phase), side * (55 + 19 * MathF.Sin(phase)));
-        return new BossArmPose(shoulder, elbow, gun, wingTip);
-    }
-
     public Vector2 BossGunPosition(int side) => IsTerrormetry ? TerrorClawTip(side) : GetBossArmPose(side).Gun + new Vector2(-30, 0);
 
     private bool CollidesWithBoss(Vector2 position, float radius)
@@ -52,7 +41,8 @@ internal sealed partial class Simulation
         for (int side = -1; side <= 1; side += 2)
         {
             BossArmPose arm = GetBossArmPose(side);
-            if (NearSegment(position, arm.Shoulder, arm.Elbow, radius + 16) ||
+            if (NearSegment(position, LimbRoot(side), arm.Shoulder, radius + 12) ||
+                NearSegment(position, arm.Shoulder, arm.Elbow, radius + 16) ||
                 NearSegment(position, arm.Elbow, arm.Gun, radius + 14) ||
                 NearSegment(position, arm.Elbow, arm.WingTip, radius + 14) ||
                 Vector2.DistanceSquared(position, arm.Gun) < MathF.Pow(radius + 25, 2))

@@ -79,8 +79,9 @@ internal static class SelfTest
         Check(upgrade.MaxHealth == 175 && upgrade.Health == 175, "energy capacity cap");
         upgrade.ApplyPickup(PickupKind.Weapon);
         upgrade.ApplyPickup(PickupKind.Weapon);
-        upgrade.ApplyPickup(PickupKind.Weapon);
-        Check(upgrade.UnlockedWeapons == 4, "weapon pickups stack weapon systems");
+        upgrade.ApplyPickup(PickupKind.Missile);
+        upgrade.ApplyPickup(PickupKind.Missile);
+        Check(upgrade.UnlockedWeapons == 3 && upgrade.Missiles == 2, "weapon and rocket pickups stack weapon systems");
         upgrade.Update(0.01f, Vector2.Zero, true);
         Check(upgrade.Shots.Count(s => s.Friendly && s.Kind == ShotKind.Standard) == 1 &&
             upgrade.Shots.Count(s => s.Friendly && s.Kind == ShotKind.Wave) == 2 &&
@@ -98,7 +99,7 @@ internal static class SelfTest
         PlayerLoadout checkpoint = upgrade.CaptureLoadout();
         var next = new Simulation(1, 42);
         next.RestoreLoadout(checkpoint.RepairForNextMission());
-        Check(next.Drones == 3 && next.UnlockedWeapons == 4 && next.Shield == 35 &&
+        Check(next.Drones == 3 && next.UnlockedWeapons == 3 && next.Missiles == 2 && next.Shield == 35 &&
             next.Power == 2 && next.Spread &&
             next.Health == 145 && next.Score == 1234 &&
             next.CaptureLoadout() == checkpoint.RepairForNextMission(), "upgrades and score carry to next mission");
@@ -127,7 +128,7 @@ internal static class SelfTest
             enemyKinds.Contains(9) && enemyKinds.Contains(10) && enemyKinds.Contains(11) && enemyKinds.Contains(14),
             "long mission includes new enemy formations");
         Check(waveEnemies.Count >= 30, "first mission sustains denser waves");
-        var armed = new Simulation(0, 42) { Power = 3, Drones = 3, Spread = true, UnlockedWeapons = 4 };
+        var armed = new Simulation(0, 42) { Power = 3, Drones = 3, Spread = true, UnlockedWeapons = 3, Missiles = 2 };
         var bare = new Simulation(0, 42);
         var armedSpawns = new HashSet<Actor>();
         var bareSpawns = new HashSet<Actor>();
@@ -146,7 +147,7 @@ internal static class SelfTest
         }
         Check(armedSpawns.Count > bareSpawns.Count * 1.3f && armedHealth > bareHealth + 1,
             "a fully armed ship faces denser and tougher waves");
-        var armedBoss = new Simulation(0, 42) { Power = 3, Drones = 3, Spread = true, UnlockedWeapons = 4, Invulnerable = 100, Time = Simulation.FlightDuration };
+        var armedBoss = new Simulation(0, 42) { Power = 3, Drones = 3, Spread = true, UnlockedWeapons = 3, Missiles = 2, Invulnerable = 100, Time = Simulation.FlightDuration };
         armedBoss.Update(0.05f, Vector2.Zero, false);
         var bareBoss = new Simulation(0, 42) { Invulnerable = 100, Time = Simulation.FlightDuration };
         bareBoss.Update(0.05f, Vector2.Zero, false);
@@ -155,9 +156,14 @@ internal static class SelfTest
         SaveGame.OverridePath = Path.Combine(Path.GetTempPath(), "ais-type-selftest-save.txt");
         SaveGame.Clear();
         Check(SaveGame.Read() == null, "missing save reads as empty");
-        PlayerLoadout savedLoadout = new(4321, 2, 1, true, 88, 125, 12, 2);
+        PlayerLoadout savedLoadout = new(4321, 2, 1, true, 88, 125, 12, 2, 1);
         SaveGame.Write(4, savedLoadout);
         Check(SaveGame.Read() == (4, savedLoadout), "save round-trips mission and loadout");
+        // Older saves counted the rocket pair as a fourth weapon unlock
+        File.WriteAllText(SaveGame.OverridePath, "1;3;900;2;1;0;80;100;0;4");
+        Check(SaveGame.Read() == (3, new PlayerLoadout(900, 2, 1, false, 80, 100, 0, 3, 2)), "version 1 saves keep their rocket pair");
+        File.WriteAllText(SaveGame.OverridePath, "1;3;900;2;1;0;80;100;0;2");
+        Check(SaveGame.Read() == (3, new PlayerLoadout(900, 2, 1, false, 80, 100, 0, 2, 0)), "version 1 saves without rockets load");
         File.WriteAllText(SaveGame.OverridePath, "garbage;data");
         Check(SaveGame.Read() == null, "corrupt saves are ignored");
         SaveGame.Write(99, savedLoadout);
@@ -195,7 +201,7 @@ internal static class SelfTest
         }
         Check(drops.Pickups.Select(p => p.Kind).SequenceEqual([PickupKind.Weapon, PickupKind.Power, PickupKind.Drone]),
             "drops skip upgrades that are already maxed or not needed");
-        var maxed = new Simulation(0, 42) { Power = 3, Drones = 3, Spread = true, UnlockedWeapons = 4, Shield = 100 };
+        var maxed = new Simulation(0, 42) { Power = 3, Drones = 3, Spread = true, UnlockedWeapons = 3, Missiles = 2, Shield = 100 };
         maxed.ApplyPickup(PickupKind.Energy);
         maxed.ApplyPickup(PickupKind.Energy);
         maxed.ApplyPickup(PickupKind.Energy);
@@ -208,7 +214,7 @@ internal static class SelfTest
         }
         Check(maxed.Pickups.Count == 0, "a fully maxed ship receives no drops");
         // An armed ship with a drained shield must not be flooded with shield pickups
-        var drained = new Simulation(0, 42) { Power = 3, Drones = 3, Spread = true, UnlockedWeapons = 4, Shield = 0 };
+        var drained = new Simulation(0, 42) { Power = 3, Drones = 3, Spread = true, UnlockedWeapons = 3, Missiles = 2, Shield = 0 };
         drained.ApplyPickup(PickupKind.Energy);
         drained.ApplyPickup(PickupKind.Energy);
         drained.ApplyPickup(PickupKind.Energy);
@@ -242,7 +248,7 @@ internal static class SelfTest
         }
         Simulation Maxed(float health)
         {
-            var sim = new Simulation(0, 42) { Power = 3, Drones = 3, Spread = true, UnlockedWeapons = 4, Shield = 100 };
+            var sim = new Simulation(0, 42) { Power = 3, Drones = 3, Spread = true, UnlockedWeapons = 3, Missiles = 2, Shield = 100 };
             for (int i = 0; i < 3; i++) sim.ApplyPickup(PickupKind.Energy);
             sim.Health = health;
             return sim;
@@ -264,7 +270,7 @@ internal static class SelfTest
         Kill(maxedCache, 1, 8);
         Check(maxedCache.Pickups.Count == 0 && maxedCache.Score >= scoreBefore + 1000 + Simulation.CacheBonus &&
             maxedCache.Popups.Count == 1, "a cache gives bonus points instead of gear a ship already has");
-        var finaleCache = new Simulation(Levels.All.Length - 1, 42) { UnlockedWeapons = 4, Power = 3 };
+        var finaleCache = new Simulation(Levels.All.Length - 1, 42) { UnlockedWeapons = 3, Missiles = 2, Power = 3 };
         Kill(finaleCache, 2, 8);
         Check(finaleCache.Pickups.Select(p => p.Kind).SequenceEqual([PickupKind.Drone, PickupKind.Spread]),
             "finale caches skip gear the ship has already maxed");
@@ -287,11 +293,26 @@ internal static class SelfTest
         charge.Update(0.01f, Vector2.Zero, false);
         Check(charge.ChargedShots == 1 && charge.Charge == 0 &&
             charge.Shots.Any(s => s.Friendly && s.Radius > 8 && s.Damage > 10), "release fires charged shot");
+        // A full charge is a ball twice the height of the ship (about 63 pixels)
+        Check(charge.Shots.Any(s => s.Friendly && Math.Abs(s.Radius - 63) < 0.5f), "a full charge fires a ball twice the ship's height");
+        var steering = new Simulation(0, 42);
+        Vector2 before = steering.Player;
+        for (int i = 0; i < 10; i++) steering.Update(0.05f, new Vector2(1, -1), false, true);
+        Check(steering.Player.X > before.X + 70 && steering.Player.Y < before.Y - 70 && steering.Charge > 0,
+            "the ship moves freely in every direction while charging");
         var impact = new Simulation(0, 42) { Charge = 2 };
-        var target = new Actor { Position = impact.Player + new Vector2(56, 0), Radius = 10, Health = 30 };
+        var target = new Actor { Position = impact.Player + new Vector2(56, 0), Radius = 10, Health = 300 };
+        var behind = new Actor { Position = impact.Player + new Vector2(300, 0), Radius = 10, Health = 300 };
         impact.Enemies.Add(target);
+        impact.Enemies.Add(behind);
         impact.Update(0.01f, Vector2.Zero, false);
-        Check(target.Health < 20 && impact.Shots.All(s => !s.Friendly), "charged shot damages target once");
+        Shot orb = impact.Shots.Single(s => s.Friendly);
+        float afterFirstHit = target.Health;
+        for (int i = 0; i < 40; i++) impact.Update(0.01f, Vector2.Zero, false);
+        Check(afterFirstHit < 290 && target.Health == afterFirstHit, "charged shot damages a target once while passing through it");
+        Check(behind.Health < 290 && impact.Shots.Contains(orb), "charged shot pierces on to the targets behind");
+        for (int i = 0; i < 300 && impact.Shots.Contains(orb); i++) impact.Update(0.01f, Vector2.Zero, false);
+        Check(!impact.Shots.Contains(orb) && orb.Position.X > Simulation.Width + orb.Radius, "charged shot flies on until it leaves the screen at the right");
         CheckBossCombat();
         CheckMissilesAndLasers();
         CheckEnemyCombat();
@@ -454,6 +475,14 @@ internal static class SelfTest
 
     private static void CheckBossCombat()
     {
+        // Every mission before the finale has its own boss artwork, and every file exists
+        Check(BossSprites.Files.Length == Levels.FinaleIndex, "one boss image per mission before the finale");
+        Check(BossSprites.Files.Distinct().Count() == BossSprites.Files.Length, "no two missions share a boss image");
+        foreach (string file in BossSprites.Files)
+            Check(File.Exists(Path.Combine(AppContext.BaseDirectory, "Content", "Bosses", file)), "boss image " + file + " exists");
+        // ...and its own kind of limbs
+        var limbStyles = Enumerable.Range(0, Levels.FinaleIndex).Select(level => new Simulation(level).LimbStyle).ToList();
+        Check(limbStyles.Distinct().Count() == Levels.FinaleIndex, "no two missions share a limb style");
         ShotKind[] signature =
         [
             ShotKind.Bolt, ShotKind.Bolt, ShotKind.Mine, ShotKind.Wave,
@@ -659,15 +688,15 @@ internal static class SelfTest
         Check(colossus.BossMaxHealth == 1400 && colossus.Boss!.Radius == 150,
             "the final colossus is huge and far stronger");
         var nexusGear = new Simulation(Levels.All.Length - 1, 42);
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 5; i++)
         {
             nexusGear.Enemies.Add(new Actor { Position = new Vector2(400, 270), Kind = 8, Radius = 23, Health = 1 });
             nexusGear.Shots.Add(new Shot { Position = new Vector2(400, 270), Friendly = true, Radius = 4, Damage = 2 });
             nexusGear.Update(0, Vector2.Zero, false);
         }
         Check(nexusGear.Pickups.Select(p => p.Kind)
-                .SequenceEqual([PickupKind.Weapon, PickupKind.Power, PickupKind.Drone, PickupKind.Spread]),
-            "finale caches return weapon, power, drone and spread");
+                .SequenceEqual([PickupKind.Weapon, PickupKind.Missile, PickupKind.Power, PickupKind.Drone, PickupKind.Spread]),
+            "finale caches return weapon, rockets, power, drone and spread");
         var nexusCaches = new Simulation(Levels.All.Length - 1, 42) { Invulnerable = 100 };
         var finaleCaches = new HashSet<Actor>();
         for (int i = 0; i < 2500 && nexusCaches.Phase == Phase.Flight; i++)
@@ -682,40 +711,50 @@ internal static class SelfTest
 
     private static void CheckMissilesAndLasers()
     {
-        var locked = new Simulation(0, 42);
-        locked.Update(0.01f, Vector2.Zero, true, missiles: true);
+        var locked = new Simulation(0, 42) { UnlockedWeapons = 3 };
+        locked.Update(0.01f, Vector2.Zero, true);
         Check(locked.MissileLaunches == 0 && locked.Shots.All(s => s.Kind != ShotKind.Homing),
-            "rockets stay locked until the expansion is found");
-        var launcher = new Simulation(0, 42) { UnlockedWeapons = 4 };
+            "rockets stay locked until a rocket pickup is found, even with every laser");
+        locked.ApplyPickup(PickupKind.Weapon);
+        Check(locked.UnlockedWeapons == 3 && locked.Missiles == 0, "weapon pickups no longer unlock rockets");
+        locked.ApplyPickup(PickupKind.Missile);
+        locked.ApplyPickup(PickupKind.Missile);
+        locked.ApplyPickup(PickupKind.Missile);
+        Check(locked.Missiles == Simulation.MaxMissiles, "two rocket pickups at most");
+        var launcher = new Simulation(0, 42) { Missiles = 2 };
         var enemy = new Actor { Position = new Vector2(400, 180), Radius = 15, Health = 100 };
         launcher.Enemies.Add(enemy);
-        launcher.Update(0.01f, Vector2.Zero, false, missiles: true);
+        launcher.Update(0.01f, Vector2.Zero, true);
         Check(launcher.MissileLaunches == 1 && launcher.Shots.Count(s => s.Friendly && s.Kind == ShotKind.Homing) == 2,
-            "player launches a pair of homing missiles");
+            "two rocket pickups launch a pair of homing rockets with every volley");
         Shot lower = launcher.Shots.Single(s => s.Kind == ShotKind.Homing && s.Position.Y > launcher.Player.Y);
         Check(lower.Velocity.Y / lower.Velocity.X < 90f / 260, "player missile steers toward enemy");
         for (int i = 0; i < 125; i++) launcher.Update(0.01f, Vector2.Zero, false);
         Check(enemy.Health < 100, "player homing missiles damage enemies");
 
-        var cooldown = new Simulation(0, 42) { UnlockedWeapons = 4 };
-        cooldown.Update(0.01f, Vector2.Zero, false, missiles: true);
-        for (int i = 0; i < 180; i++) cooldown.Update(0.01f, Vector2.Zero, false, missiles: true);
+        var cooldown = new Simulation(0, 42) { Missiles = 1 };
+        cooldown.Update(0.01f, Vector2.Zero, true);
+        Check(cooldown.Shots.Count(s => s.Kind == ShotKind.Homing) == 1, "one rocket pickup launches a single rocket");
+        for (int i = 0; i < 180; i++) cooldown.Update(0.01f, Vector2.Zero, true);
         Check(cooldown.MissileLaunches == 1, "missiles respect reload time");
-        for (int i = 0; i < 15; i++) cooldown.Update(0.01f, Vector2.Zero, false, missiles: true);
-        Check(cooldown.MissileLaunches == 2, "holding missile control fires after reload");
+        for (int i = 0; i < 15; i++) cooldown.Update(0.01f, Vector2.Zero, true);
+        Check(cooldown.MissileLaunches == 2, "holding fire launches rockets again after reload");
+        var idle = new Simulation(0, 42) { Missiles = 2 };
+        idle.Update(0.01f, Vector2.Zero, false, charging: true);
+        Check(idle.MissileLaunches == 0, "rockets launch only while firing");
 
         var bossTarget = BossTestSimulation(0, 100);
-        bossTarget.UnlockedWeapons = 4;
+        bossTarget.Missiles = 2;
         bossTarget.Boss!.Position = new Vector2(600, 160);
-        bossTarget.Update(0.01f, Vector2.Zero, false, missiles: true);
+        bossTarget.Update(0.01f, Vector2.Zero, true);
         Shot bossMissile = bossTarget.Shots.First(s => s.Friendly && s.Kind == ShotKind.Homing && s.Position.Y > bossTarget.Player.Y);
         Check(bossMissile.Velocity.Y / bossMissile.Velocity.X < 90f / 260, "player missiles acquire the boss");
         bossTarget.Boss = null;
         bossTarget.Update(0.01f, Vector2.Zero, false);
         Check(float.IsFinite(bossMissile.Position.X), "missile continues safely when target disappears");
         var bossImpact = BossTestSimulation(0, 100);
-        bossImpact.UnlockedWeapons = 4;
-        bossImpact.Update(0.01f, Vector2.Zero, false, missiles: true);
+        bossImpact.Missiles = 2;
+        bossImpact.Update(0.01f, Vector2.Zero, true);
         for (int i = 0; i < 180; i++) bossImpact.Update(0.01f, Vector2.Zero, false);
         Check(bossImpact.Boss!.Health < 100, "player missiles damage bosses");
 
@@ -762,11 +801,12 @@ internal static class SelfTest
         multi.Update(0.01f, Vector2.Zero, true);
         Check(multi.Shots.Count(s => s.Friendly) == 3 && multi.Shots.All(s => s.Kind == ShotKind.Standard),
             "base bullets upgrade to three parallel barrels at most");
-        var rockets = new Simulation(0, 42) { Power = 3, UnlockedWeapons = 4 };
-        rockets.Update(0.01f, Vector2.Zero, false, missiles: true);
+        var rockets = new Simulation(0, 42) { Power = 3, Missiles = 5 };
+        rockets.RestoreLoadout(rockets.CaptureLoadout());
+        rockets.Update(0.01f, Vector2.Zero, true);
         Check(rockets.Shots.Count(s => s.Friendly && s.Kind == ShotKind.Homing) == 2,
             "rockets launch as a pair of two at most");
-        var autoRockets = new Simulation(0, 42) { UnlockedWeapons = 4 };
+        var autoRockets = new Simulation(0, 42) { Missiles = 1 };
         autoRockets.Update(0.01f, Vector2.Zero, true);
         Check(autoRockets.MissileLaunches == 1 && autoRockets.Shots.Any(s => s.Kind == ShotKind.Homing),
             "found rockets launch automatically with the main guns");

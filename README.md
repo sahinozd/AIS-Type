@@ -35,9 +35,8 @@ The first build restores MonoGame from NuGet. The game opens in a resizable wind
 ## Controls
 
 - Arrow keys or WASD: move
-- Hold Space or J: fire your full combined arsenal; once found, homing rockets launch automatically whenever they are reloaded
-- Hold K to charge, then release for a powerful shot
-- Hold L to launch rockets manually without firing the guns (after finding the rocket expansion)
+- Hold Space or J: fire your full combined arsenal; each rocket pickup you collect (two at most) adds a homing rocket that launches automatically whenever the rockets are reloaded
+- Hold K, Left Shift or C to charge while you keep steering, then release for a powerful shot: a full charge is a ball twice the height of your ship
 - F or H: launch the front pod forward (after collecting the third drone); press again to call it back quickly
 - Enter: start or continue
 - P or Escape: pause and resume
@@ -78,7 +77,7 @@ dotnet run --project .\src\AIS-Type -- --self-test
 dotnet run --project .\src\AIS-Type -- --smoke-test
 ```
 
-The self-test exercises the simulation without opening a window. The smoke test opens a window, renders several screens, and exits automatically. To jump straight to the final boss, Open Terrormetry, run `dotnet run --project .\src\AIS-Type -- --finale`. To watch the finale's destruction scene and the closing movie without playing, use `--ending` instead. Neither option touches your saved progress.
+The self-test exercises the simulation without opening a window. The smoke test opens a window, renders several screens, and exits automatically. To jump straight to the final boss, Open Terrormetry, run `dotnet run --project .\src\AIS-Type -- --finale`. To watch the finale's destruction scene and the closing movie without playing, use `--ending` instead. To watch every boss fight in turn, about twelve seconds each with your hull kept full, use `--bosses`. None of these options touch your saved progress.
 
 ---
 

@@ -16,7 +16,7 @@ internal static class Program
             return;
         }
 
-        using var game = new AisGame(args.Contains("--smoke-test"), args.Contains("--ending"), args.Contains("--finale"));
+        using var game = new AisGame(args.Contains("--smoke-test"), args.Contains("--ending"), args.Contains("--finale"), args.Contains("--bosses"));
         game.Run();
     }
 }

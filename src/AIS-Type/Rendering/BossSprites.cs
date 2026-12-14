@@ -8,21 +8,23 @@ internal readonly record struct BossLook(float Charge, float Flash, bool Enraged
 
 internal sealed class BossSprites : IDisposable
 {
-    private static readonly string[] Files =
+    internal static readonly string[] Files =
     [
         "boss-aries.png", "boss-cancer.png", "boss-scorpio.png", "boss-gemini.png",
-        "boss-virgo.png", "boss-sagittarius.png", "boss-leo.png", "boss-virgo.png",
+        "boss-pisces.png", "boss-sagittarius.png", "boss-leo.png", "boss-taurus.png",
         "boss-capricorn.png"
         // The finale's Open Terrormetry has its own multi-part artwork: see TerrorSprite
     ];
 
     private readonly Texture2D[] textures;
     private readonly Color[] palettes;
+    private readonly Rectangle[] plating;
 
     public BossSprites(GraphicsDevice device)
     {
         textures = new Texture2D[Files.Length];
         palettes = new Color[Files.Length];
+        plating = new Rectangle[Files.Length];
         for (int i = 0; i < Files.Length; i++)
         {
             string path = Path.Combine(AppContext.BaseDirectory, "Content", "Bosses", Files[i]);
@@ -36,23 +38,70 @@ internal sealed class BossSprites : IDisposable
             texture.SetData(pixels);
             textures[i] = texture;
             palettes[i] = AverageColor(pixels);
+            plating[i] = FindPlating(pixels, texture.Width, texture.Height);
         }
     }
 
     // The hull's dominant color, used to paint the limbs so they match the artwork
     public Color Palette(int level) => palettes[Math.Min(level, palettes.Length - 1)];
 
+    // The Pipeline Hydra is drawn reactor green
+    public static Color HullTint(int level) => level == 7 ? new Color(150, 255, 174) : Color.White;
+
+    // The longest solid strip along the ship's spine: limbs are plated with it so they are
+    // made of the same armor as the hull
+    private static Rectangle FindPlating(Color[] pixels, int width, int height)
+    {
+        const int Half = 9;
+        int bestX = width / 2, bestTop = height / 3, bestLength = 0;
+        for (int offset = -36; offset <= 36; offset += 6)
+        {
+            int cx = width / 2 + offset, run = 0;
+            for (int y = 0; y < height; y++)
+            {
+                bool solid = true;
+                for (int x = cx - Half; x < cx + Half && solid; x++)
+                    solid = pixels[y * width + x].A > 220;
+                run = solid ? run + 1 : 0;
+                if (run > bestLength) { bestLength = run; bestTop = y - run + 1; bestX = cx; }
+            }
+        }
+        return new Rectangle(bestX - Half, bestTop, Half * 2, Math.Max(1, bestLength));
+    }
+
+    // Draws a strip of the hull's plating stretched along a limb segment; the seed picks
+    // which part of the strip is used, so neighbouring segments do not look identical
+    public void DrawPlating(SpriteBatch batch, int level, Vector2 start, Vector2 end, float thickness, Color tint, int seed = 0)
+    {
+        level = Math.Min(level, textures.Length - 1);
+        Vector2 along = end - start;
+        float length = along.Length();
+        if (length < 1) return;
+        Rectangle plate = plating[level];
+        float pixel = thickness / plate.Width;
+        int sourceLength = (int)Math.Clamp(length / pixel, 1, plate.Height);
+        int top = plate.Y + Math.Abs(seed * 37) % Math.Max(1, plate.Height - sourceLength + 1);
+        float angle = MathF.Atan2(along.Y, along.X) - MathHelper.PiOver2;
+        batch.Draw(textures[level], start, new Rectangle(plate.X, top, plate.Width, sourceLength), tint, angle,
+            new Vector2(plate.Width / 2f, 0), new Vector2(pixel, length / sourceLength), SpriteEffects.None, 0);
+    }
+
     private static Color AverageColor(Color[] pixels)
     {
+        // Weighted toward the most colorful pixels, so grey plating does not muddy the hue
         Vector3 sum = Vector3.Zero;
-        int count = 0;
+        float weight = 0;
         foreach (Color p in pixels)
         {
             if (p.A < 200) continue;
-            sum += p.ToVector3();
-            count++;
+            Vector3 c = p.ToVector3();
+            float max = Math.Max(c.X, Math.Max(c.Y, c.Z)), min = Math.Min(c.X, Math.Min(c.Y, c.Z));
+            float saturation = max > 0 ? (max - min) / max : 0;
+            float w = 0.02f + saturation * saturation;
+            sum += c * w;
+            weight += w;
         }
-        Vector3 average = count > 0 ? sum / count : new Vector3(0.5f);
+        Vector3 average = weight > 0 ? sum / weight : new Vector3(0.5f);
         float peak = Math.Max(average.X, Math.Max(average.Y, average.Z));
         // Normalize to a mid brightness so dark artwork still yields a readable metal
         return new Color(peak > 0 ? average * (0.62f / peak) : average);
@@ -63,7 +112,7 @@ internal sealed class BossSprites : IDisposable
         Texture2D texture = textures[level];
         // The Pipeline Hydra is reactor green
         bool hydra = level == 7;
-        Color tint = hydra ? new Color(150, 255, 174) : Color.White;
+        Color tint = HullTint(level);
         float pulse = 1 + MathF.Sin(time * (hydra ? 4.4f : 2.4f) + level)
             * (hydra ? 0.055f : 0.035f);
         float tilt = MathF.Sin(time * (0.9f + level * 0.07f)) * 0.045f;
