@@ -8,10 +8,10 @@ internal readonly record struct BossLook(float Charge, float Flash, bool Enraged
 
 internal sealed class BossSprites : IDisposable
 {
-    private static readonly string[] Files =
+    internal static readonly string[] Files =
     [
         "boss-aries.png", "boss-cancer.png", "boss-scorpio.png", "boss-gemini.png",
-        "boss-virgo.png", "boss-sagittarius.png", "boss-leo.png", "boss-virgo.png",
+        "boss-pisces.png", "boss-sagittarius.png", "boss-leo.png", "boss-taurus.png",
         "boss-capricorn.png"
         // The finale's Open Terrormetry has its own multi-part artwork: see TerrorSprite
     ];

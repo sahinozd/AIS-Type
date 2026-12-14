@@ -454,6 +454,11 @@ internal static class SelfTest
 
     private static void CheckBossCombat()
     {
+        // Every mission before the finale has its own boss artwork, and every file exists
+        Check(BossSprites.Files.Length == Levels.FinaleIndex, "one boss image per mission before the finale");
+        Check(BossSprites.Files.Distinct().Count() == BossSprites.Files.Length, "no two missions share a boss image");
+        foreach (string file in BossSprites.Files)
+            Check(File.Exists(Path.Combine(AppContext.BaseDirectory, "Content", "Bosses", file)), "boss image " + file + " exists");
         ShotKind[] signature =
         [
             ShotKind.Bolt, ShotKind.Bolt, ShotKind.Mine, ShotKind.Wave,
