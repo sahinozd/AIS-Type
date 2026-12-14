@@ -8,24 +8,24 @@ Thanks for your interest in contributing!
 2. Clone the repository and run the game:
 
    ```powershell
-   dotnet run --project .\AIS-Type.csproj
+   dotnet run --project .\src\AIS-Type
    ```
 
 3. Run the deterministic self-tests before opening a pull request:
 
    ```powershell
-   dotnet run -c Release --project .\AIS-Type.csproj -- --self-test
+   dotnet run -c Release --project .\src\AIS-Type -- --self-test
    ```
 
    And the rendering smoke test:
 
    ```powershell
-   dotnet run -c Release --project .\AIS-Type.csproj -- --smoke-test
+   dotnet run -c Release --project .\src\AIS-Type -- --smoke-test
    ```
 
 ## Guidelines
 
-* Keep gameplay changes covered by a self-test in `SelfTest.cs` where possible.
+* Keep gameplay changes covered by a self-test in `src/AIS-Type/Testing/SelfTest.cs` where possible.
 * Preserve the artwork attribution (see the README); the ship and boss sprites are CC BY-SA 3.0.
 * Keep the game fully offline: no network calls, no telemetry.
 * One focused change per pull request.

@@ -13,8 +13,8 @@ Please include a summary of the changes.
 
 Describe the tests you ran.
 
-* [ ] `dotnet run --project .\AIS-Type.csproj -- --self-test` passes
-* [ ] `dotnet run --project .\AIS-Type.csproj -- --smoke-test` passes
+* [ ] `dotnet run --project .\src\AIS-Type -- --self-test` passes
+* [ ] `dotnet run --project .\src\AIS-Type -- --smoke-test` passes
 * [ ] Played the affected missions or screens
 
 ## Checklist
