@@ -10,9 +10,10 @@ internal sealed class BossSprites : IDisposable
 {
     private static readonly string[] Files =
     [
-        "oldARIES2.png", "oldCANCER2.png", "oldSCORPIO2.png", "oldGEMINI2.png",
-        "oldVIRGO2.png", "oldSAGITTARIUS2.png", "oldLEO2.png", "oldVIRGO2.png",
-        "oldCAPRICORN2.png", "oldSCORPIO2.png"
+        "boss-aries.png", "boss-cancer.png", "boss-scorpio.png", "boss-gemini.png",
+        "boss-virgo.png", "boss-sagittarius.png", "boss-leo.png", "boss-virgo.png",
+        "boss-capricorn.png"
+        // The finale's Open Terrormetry has its own multi-part artwork: see TerrorSprite
     ];
 
     private readonly Texture2D[] textures;
@@ -39,7 +40,7 @@ internal sealed class BossSprites : IDisposable
     }
 
     // The hull's dominant color, used to paint the limbs so they match the artwork
-    public Color Palette(int level) => palettes[level];
+    public Color Palette(int level) => palettes[Math.Min(level, palettes.Length - 1)];
 
     private static Color AverageColor(Color[] pixels)
     {
@@ -60,14 +61,13 @@ internal sealed class BossSprites : IDisposable
     public void Draw(SpriteBatch batch, PixelArt art, Actor boss, int level, float time, BossLook look)
     {
         Texture2D texture = textures[level];
-        // The Pipeline Hydra is reactor green; Open Telemetry is a colossal amber watcher
+        // The Pipeline Hydra is reactor green
         bool hydra = level == 7;
-        bool finale = level == 9;
-        Color tint = hydra ? new Color(150, 255, 174) : finale ? new Color(255, 206, 128) : Color.White;
-        float pulse = 1 + MathF.Sin(time * (hydra ? 4.4f : finale ? 3.4f : 2.4f) + level)
-            * (hydra ? 0.055f : finale ? 0.06f : 0.035f);
+        Color tint = hydra ? new Color(150, 255, 174) : Color.White;
+        float pulse = 1 + MathF.Sin(time * (hydra ? 4.4f : 2.4f) + level)
+            * (hydra ? 0.055f : 0.035f);
         float tilt = MathF.Sin(time * (0.9f + level * 0.07f)) * 0.045f;
-        float size = finale ? 580 : 440;
+        const float size = 440;
         float scale = size / texture.Width * pulse;
         float rotation = MathHelper.PiOver2 + tilt;
         // A slow hover bob; a damaged boss shudders

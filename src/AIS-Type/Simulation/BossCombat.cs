@@ -42,11 +42,12 @@ internal sealed partial class Simulation
         return new BossArmPose(shoulder, elbow, gun, wingTip);
     }
 
-    public Vector2 BossGunPosition(int side) => GetBossArmPose(side).Gun + new Vector2(-30, 0);
+    public Vector2 BossGunPosition(int side) => IsTerrormetry ? TerrorClawTip(side) : GetBossArmPose(side).Gun + new Vector2(-30, 0);
 
     private bool CollidesWithBoss(Vector2 position, float radius)
     {
         if (Boss == null) return false;
+        if (IsTerrormetry) return CollidesWithTerror(position, radius);
         if (Vector2.DistanceSquared(position, Boss.Position) < MathF.Pow(Boss.Radius + radius, 2)) return true;
         for (int side = -1; side <= 1; side += 2)
         {
@@ -72,6 +73,7 @@ internal sealed partial class Simulation
     {
         if (Boss == null) return;
         BossMuzzleFlash = Math.Max(0, BossMuzzleFlash - dt);
+        UpdateTerrorTurrets(dt);
         if (Boss.Position.X > 880) return;
         if (bossCycleTime <= 0) ConfigureBossCycle();
         bossCycleTime += dt;
@@ -108,8 +110,13 @@ internal sealed partial class Simulation
         if (Boss == null) return;
         Vector2 top = BossGunPosition(-1), bottom = BossGunPosition(1);
         Vector2 gun = volley % 2 == 0 ? top : bottom;
-        // Open Telemetry traced every earlier boss and replays all their attack patterns
-        int pattern = LevelIndex == Levels.All.Length - 1 ? BossAttackIndex % 9 : LevelIndex;
+        // Open Terrormetry alternates its own attacks with replays of every boss it traced
+        if (TerrorAttack >= 0)
+        {
+            FireTerrorVolley(volley, TerrorAttack);
+            return;
+        }
+        int pattern = IsTerrormetry ? BossAttackIndex / 2 % 9 : LevelIndex;
         switch (pattern)
         {
             case 0:

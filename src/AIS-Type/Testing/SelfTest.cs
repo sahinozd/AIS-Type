@@ -463,11 +463,15 @@ internal static class SelfTest
         {
             var sim = BossTestSimulation(level, 100);
             var kinds = new HashSet<ShotKind>();
+            var terrorAttacks = new HashSet<int>();
             bool telegraphed = false;
-            for (int i = 0; i < 180; i++)
+            // Open Terrormetry alternates six attacks of its own with replays, so it is watched for longer
+            bool terror = level == Levels.FinaleIndex;
+            for (int i = 0; i < (terror ? 1200 : 180); i++)
             {
                 sim.Update(0.05f, Vector2.Zero, false);
                 telegraphed |= sim.BossCharge > 0;
+                if (sim.BossCharge > 0 && sim.TerrorAttack >= 0) terrorAttacks.Add(sim.TerrorAttack);
                 foreach (Shot shot in sim.Shots) kinds.Add(shot.Kind);
             }
             Check(telegraphed && sim.BossAttackIndex >= 2 && sim.BossVolleys >= 10,
@@ -476,25 +480,29 @@ internal static class SelfTest
             Check(kinds.Contains(ShotKind.Homing), $"mission {level + 1} launches homing missiles");
             Check(sim.BombDetonations > 0 && kinds.Contains(ShotKind.Mine) && kinds.Contains(ShotKind.Shard),
                 $"mission {level + 1} cluster bombs detonate");
-            sim.Boss!.Timer = 0;
-            BossArmPose first = sim.GetBossArmPose(-1);
-            sim.Boss.Timer = 1;
-            BossArmPose second = sim.GetBossArmPose(-1);
-            Check(Vector2.Distance(first.Elbow, second.Elbow) > 5 &&
-                Vector2.Distance(first.Gun, second.Gun) > 5 &&
-                Vector2.Distance(first.WingTip, second.WingTip) > 5,
-                $"mission {level + 1} has independently moving arms and wings");
-            Check(sim.BossGunPosition(-1) == second.Gun + new Vector2(-30, 0),
-                $"mission {level + 1} weapons fire from moving muzzle");
-            float gunMovement = 0, wingMovement = 0;
-            for (int i = 0; i <= 30; i++)
+            if (terror) CheckTerrormetry(sim, terrorAttacks);
+            else
             {
-                sim.Boss.Timer = i * 0.1f;
-                BossArmPose pose = sim.GetBossArmPose(-1);
-                gunMovement = Math.Max(gunMovement, Vector2.Distance(first.Gun, pose.Gun));
-                wingMovement = Math.Max(wingMovement, Vector2.Distance(first.WingTip, pose.WingTip));
+                sim.Boss!.Timer = 0;
+                BossArmPose first = sim.GetBossArmPose(-1);
+                sim.Boss.Timer = 1;
+                BossArmPose second = sim.GetBossArmPose(-1);
+                Check(Vector2.Distance(first.Elbow, second.Elbow) > 5 &&
+                    Vector2.Distance(first.Gun, second.Gun) > 5 &&
+                    Vector2.Distance(first.WingTip, second.WingTip) > 5,
+                    $"mission {level + 1} has independently moving arms and wings");
+                Check(sim.BossGunPosition(-1) == second.Gun + new Vector2(-30, 0),
+                    $"mission {level + 1} weapons fire from moving muzzle");
+                float gunMovement = 0, wingMovement = 0;
+                for (int i = 0; i <= 30; i++)
+                {
+                    sim.Boss.Timer = i * 0.1f;
+                    BossArmPose pose = sim.GetBossArmPose(-1);
+                    gunMovement = Math.Max(gunMovement, Vector2.Distance(first.Gun, pose.Gun));
+                    wingMovement = Math.Max(wingMovement, Vector2.Distance(first.WingTip, pose.WingTip));
+                }
+                Check(gunMovement > 30 && wingMovement > 30, $"mission {level + 1} limbs visibly articulate");
             }
-            Check(gunMovement > 30 && wingMovement > 30, $"mission {level + 1} limbs visibly articulate");
 
             bool finalBoss = level == Levels.All.Length - 1;
             var fight = BossTestSimulation(level, finalBoss ? 1400 : 320 + level * 70);
@@ -982,6 +990,94 @@ internal static class SelfTest
         var sides = new Simulation(0, 42) { Drones = 2 };
         sides.Update(0.01f, Vector2.Zero, false);
         Check(!sides.HasPod, "two drones fly as side drones without a pod");
+    }
+
+    // Open Terrormetry: a multi-part colossus with six attacks of its own
+    private static void CheckTerrormetry(Simulation watched, HashSet<int> attacks)
+    {
+        Check(attacks.Count == Simulation.TerrorAttackCount, "Open Terrormetry uses all six of its own attacks");
+        int finale = Levels.FinaleIndex;
+        var sim = BossTestSimulation(finale, 100);
+        sim.Update(0, Vector2.Zero, false);
+        TerrorPose rest = sim.GetTerrorPose();
+        Check(Vector2.Distance(rest.ToScreen(TerrorRig.ClawTop, new Vector2(422, 300)),
+            rest.ToScreen(TerrorRig.ClawBottom, new Vector2(90, 300))) > 300, "Open Terrormetry is a colossus");
+        Check(sim.BossGunPosition(-1) == sim.TerrorClawTip(-1) && sim.BossGunPosition(1) == sim.TerrorClawTip(1),
+            "Open Terrormetry fires replayed attacks from its claw tips");
+        // Claws, head and tail move on their own
+        float minOpen = 1, maxOpen = -1, minSway = 1, maxSway = -1, minNod = 1, maxNod = -1;
+        for (int i = 0; i <= 80; i++)
+        {
+            sim.Boss!.Timer = i * 0.1f;
+            TerrorPose pose = sim.GetTerrorPose();
+            minOpen = Math.Min(minOpen, pose.ClawOpen); maxOpen = Math.Max(maxOpen, pose.ClawOpen);
+            minSway = Math.Min(minSway, pose.Local[TerrorRig.Tail]); maxSway = Math.Max(maxSway, pose.Local[TerrorRig.Tail]);
+            minNod = Math.Min(minNod, pose.Local[TerrorRig.ClawBottomTip]); maxNod = Math.Max(maxNod, pose.Local[TerrorRig.ClawBottomTip]);
+        }
+        Check(maxOpen - minOpen > 0.05f && maxSway - minSway > 0.15f && maxNod - minNod > 0.04f,
+            "Open Terrormetry's claws, claw tips and tail move independently");
+        sim.Player = new Vector2(150, 120);
+        float nodUp = sim.GetTerrorPose().Local[TerrorRig.Head];
+        sim.Player = new Vector2(150, 460);
+        Check(sim.GetTerrorPose().Local[TerrorRig.Head] < nodUp, "Open Terrormetry's head turns toward the player");
+        // The claws gape while charging the snap and slam shut when it fires
+        var snap = BossTestSimulation(finale, 100);
+        float gape = 0, shut = 1;
+        for (int i = 0; i < 400 && (gape == 0 || shut == 1); i++)
+        {
+            snap.Update(0.02f, Vector2.Zero, false);
+            if (snap.TerrorAttack != 0) continue;
+            if (snap.BossCharge > 0.9f) gape = Math.Max(gape, snap.GetTerrorPose().ClawOpen);
+            if (gape > 0 && snap.BossCharge == 0) shut = Math.Min(shut, snap.GetTerrorPose().ClawOpen);
+        }
+        Check(gape > 0.2f && shut < 0, "Open Terrormetry's claws gape while charging and snap shut when firing");
+        // Turret storm: bolts leave from the turrets, which flash as they fire
+        var storm = BossTestSimulation(finale, 100);
+        bool fromTurret = false;
+        for (int i = 0; i < 800 && !fromTurret; i++)
+        {
+            int volleys = storm.BossVolleys;
+            storm.Update(0.02f, Vector2.Zero, false);
+            if (storm.TerrorAttack != 1 || storm.BossVolleys == volleys) continue;
+            for (int t = 0; t < TerrorRig.Turrets.Length; t++)
+                if (storm.TurretFlash(t) > 0 && storm.Shots.Any(s => !s.Friendly && s.Kind == ShotKind.Bolt &&
+                    Vector2.Distance(s.Position, storm.TerrorTurret(t)) < 8))
+                    fromTurret = true;
+        }
+        Check(fromTurret, "Open Terrormetry's turrets fire on their own");
+        // The moving claws are part of the hit box, both for your shots and for contact
+        var clawHit = BossTestSimulation(finale, 100);
+        while (clawHit.BossVolleys == 0) clawHit.Update(0.05f, Vector2.Zero, false);
+        clawHit.Shots.Clear();
+        clawHit.Update(0, Vector2.Zero, false);
+        float health = clawHit.Boss!.Health;
+        clawHit.Shots.Add(new Shot { Position = clawHit.GetTerrorPose().ToScreen(TerrorRig.ClawTopTip, new Vector2(392, 105)), Friendly = true, Radius = 4, Damage = 5 });
+        clawHit.Update(0, Vector2.Zero, false);
+        Check(clawHit.Boss.Health == health - 5, "shots damage Open Terrormetry's claws");
+        var clawContact = BossTestSimulation(finale, 100);
+        clawContact.Update(0, Vector2.Zero, false);
+        clawContact.Player = clawContact.GetTerrorPose().ToScreen(TerrorRig.ClawBottomTip, new Vector2(120, 105));
+        clawContact.Invulnerable = 0;
+        clawContact.Update(0, Vector2.Zero, false);
+        Check(clawContact.Health < 100, "Open Terrormetry's claws hurt on contact");
+        // Head strike: the head shoots out on its neck toward a nearby player, bites and comes back
+        var strike = BossTestSimulation(finale, 100);
+        strike.Player = new Vector2(380, 200);
+        float longest = 0, after = 0;
+        bool bitten = false;
+        for (int i = 0; i < 2000 && after == 0; i++)
+        {
+            strike.Invulnerable = 0;
+            strike.Health = 100;
+            strike.Update(0.02f, Vector2.Zero, false);
+            if (strike.TerrorAttack == 6) longest = Math.Max(longest, strike.GetTerrorPose().Extension);
+            bitten |= strike.TerrorAttack == 6 && strike.Health < 100;
+            if (longest > 0 && strike.TerrorAttack != 6) after = strike.GetTerrorPose().Extension + 0.001f;
+        }
+        Check(longest > 150, "Open Terrormetry's head extends on its neck to strike");
+        Check(bitten, "Open Terrormetry's head strike hurts");
+        Check(after < 30, "Open Terrormetry's head retracts after a strike");
+        Check(watched.BossVolleys > 40, "Open Terrormetry keeps up a relentless barrage");
     }
 
     private static Simulation BossTestSimulation(int level, float health) => new(level, 42)

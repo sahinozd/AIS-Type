@@ -12,7 +12,7 @@ Azure Integration Services brings together services used to connect applications
 8. **Data Factory** orchestrates data movement and transformation pipelines.
 9. **Integration Account** holds B2B artifacts used with Logic Apps.
 
-The final boss, **OpenTelemetry**, is a real open-source framework for vendor-neutral traces, metrics and logs. In this game it is the villain that traced every battle, so it is destroyed rather than rescued.
+The final boss, **Open Terrormetry**, is a parody of **OpenTelemetry**, a real open-source framework for vendor-neutral traces, metrics and logs. In this game it is the villain that traced every battle, so it is destroyed rather than rescued.
 
 Event Hubs, Blob Storage and Data Factory are complementary Azure services represented in the fictional platform. OpenTelemetry is an open-source observability framework supported by Azure Monitor; casting it as the villain is purely a joke. The depicted connections are illustrative, not deployment guidance. A real BizTalk modernization requires an assessment of existing orchestrations, maps, adapters, messaging guarantees, security and operational requirements.
 

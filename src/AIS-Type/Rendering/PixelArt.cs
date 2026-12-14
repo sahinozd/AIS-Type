@@ -40,9 +40,9 @@ internal sealed partial class PixelArt : IDisposable
         this.batch = batch;
         pixel = new Texture2D(device, 1, 1);
         pixel.SetData(new[] { Color.White });
-        playerSprite = LoadShip(device, "player.png", illuminate: true);
+        playerSprite = LoadShip(device, "ship-player.png", illuminate: true);
         foreach (int kind in new[] { 0, 1, 2, 3, 5, 6, 7, 17, 18, 19, 20, 21 })
-            enemySprites.Add(kind, LoadShip(device, $"enemy-{kind}.png"));
+            enemySprites.Add(kind, LoadShip(device, $"ship-enemy-{kind:00}.png"));
         // New hostile variants reuse licensed hulls with distinct tints
         enemySprites.Add(9, enemySprites[5]);
         enemySprites.Add(10, enemySprites[3]);
