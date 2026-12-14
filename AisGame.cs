@@ -1032,6 +1032,8 @@ internal sealed partial class AisGame : Game
         DrawParticles();
         batch.End();
         BeginCanvas(BlendState.AlphaBlend);
+        foreach (ScorePopup popup in simulation.Popups)
+            art.Text(popup.Text, popup.Position.X, popup.Position.Y, 2, Gold * Math.Clamp(popup.Life / 0.5f, 0, 1), true);
         DrawVignette();
         DrawHud();
         if (levelIndex == 0 && simulation.Time >= 78 && simulation.Time < 84 && simulation.Phase == Phase.Flight)

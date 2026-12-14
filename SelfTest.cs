@@ -230,6 +230,44 @@ internal static class SelfTest
         drained.Time += Simulation.ShieldDropInterval;
         KillWave(drained);
         Check(shieldDrops == 2, "a low shield can be recharged again after the interval");
+        // Drops never pile up: no kind twice on screen, and repairs only when the hull is low
+        void Kill(Simulation sim, int count, int kind = 0)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                sim.Enemies.Add(new Actor { Position = new Vector2(400, 270), Kind = kind, Radius = 23, Health = 1 });
+                sim.Shots.Add(new Shot { Position = new Vector2(400, 270), Friendly = true, Radius = 4, Damage = 2 });
+                sim.Update(0, Vector2.Zero, false);
+            }
+        }
+        Simulation Maxed(float health)
+        {
+            var sim = new Simulation(0, 42) { Power = 3, Drones = 3, Spread = true, UnlockedWeapons = 4, Shield = 100 };
+            for (int i = 0; i < 3; i++) sim.ApplyPickup(PickupKind.Energy);
+            sim.Health = health;
+            return sim;
+        }
+        Check(new Simulation(0, 42).DropInterval == 11 && Maxed(175).DropInterval == 20,
+            "drops come every 11 kills for a new ship and every 20 for a full loadout");
+        var scratched = Maxed(147);
+        Kill(scratched, 80);
+        Check(scratched.Pickups.Count == 0, "a lightly damaged, fully upgraded ship gets no repair drops");
+        var battered = Maxed(60);
+        Kill(battered, 80);
+        Check(battered.Pickups.Count(p => p.Kind == PickupKind.Repair) == 1, "a low hull gets one repair at a time");
+        var fresh = new Simulation(0, 42);
+        Kill(fresh, 120);
+        Check(fresh.Pickups.Count > 3 && fresh.Pickups.Select(p => p.Kind).Distinct().Count() == fresh.Pickups.Count,
+            "uncollected pickups are never dropped twice");
+        var maxedCache = Maxed(175);
+        int scoreBefore = maxedCache.Score;
+        Kill(maxedCache, 1, 8);
+        Check(maxedCache.Pickups.Count == 0 && maxedCache.Score >= scoreBefore + 1000 + Simulation.CacheBonus &&
+            maxedCache.Popups.Count == 1, "a cache gives bonus points instead of gear a ship already has");
+        var finaleCache = new Simulation(Levels.All.Length - 1, 42) { UnlockedWeapons = 4, Power = 3 };
+        Kill(finaleCache, 2, 8);
+        Check(finaleCache.Pickups.Select(p => p.Kind).SequenceEqual([PickupKind.Drone, PickupKind.Spread]),
+            "finale caches skip gear the ship has already maxed");
         var cacheSpawns = new Simulation(0, 42);
         var spawnedCaches = new HashSet<Actor>();
         for (int i = 0; i < 2500 && cacheSpawns.Phase == Phase.Flight; i++)
