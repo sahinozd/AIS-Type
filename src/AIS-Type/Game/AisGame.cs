@@ -1311,7 +1311,7 @@ internal sealed partial class AisGame : Game
         {
             { "ARROWS / WASD", "MOVE" },
             { "SPACE / J", "FIRE ALL GUNS" },
-            { "HOLD K / SHIFT / C", "CHARGE SHOT" },
+            { "K / SHIFT / C", "HOLD TO CHARGE" },
             { "F / H", "LAUNCH FRONT POD" },
             { "M", "MUTE" },
             { "F11", "FULLSCREEN" }
