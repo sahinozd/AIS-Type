@@ -24,16 +24,16 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Restore
-        run: dotnet restore AIS-Type.csproj -r win-x64
+        run: dotnet restore src/AIS-Type/AIS-Type.csproj -r win-x64
 
       - name: Build
-        run: dotnet build AIS-Type.csproj -c Release --no-restore
+        run: dotnet build src/AIS-Type/AIS-Type.csproj -c Release --no-restore
 
       - name: Run self-tests
-        run: dotnet run -c Release --no-restore --project AIS-Type.csproj -- --self-test
+        run: dotnet run -c Release --no-restore --project src/AIS-Type/AIS-Type.csproj -- --self-test
 
       - name: Publish game package
-        run: dotnet publish AIS-Type.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
+        run: dotnet publish src/AIS-Type/AIS-Type.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
 
       - name: Zip package
         run: Compress-Archive -Path publish\* -DestinationPath AIS-Type-win-x64.zip
