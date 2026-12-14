@@ -13,9 +13,9 @@ internal sealed class AzureIcons : IDisposable
 {
     private static readonly string?[] Files =
     [
-        "logic-apps.png", "api-management.png", "service-bus.png", "functions.png",
-        "event-grid.png", "event-hubs.png", "storage.png", "data-factory.png",
-        "integration-account.png", "open-telemetry.png"
+        "azure-logic-apps.png", "azure-api-management.png", "azure-service-bus.png", "azure-functions.png",
+        "azure-event-grid.png", "azure-event-hubs.png", "azure-storage.png", "azure-data-factory.png",
+        "azure-integration-account.png", "azure-open-telemetry.png"
     ];
 
     // Largest on-screen size is ~95 logical pixels on a 2x supersampled canvas

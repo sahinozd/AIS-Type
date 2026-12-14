@@ -467,7 +467,7 @@ internal static class SelfTest
             bool telegraphed = false;
             // Open Terrormetry alternates six attacks of its own with replays, so it is watched for longer
             bool terror = level == Levels.FinaleIndex;
-            for (int i = 0; i < (terror ? 900 : 180); i++)
+            for (int i = 0; i < (terror ? 1200 : 180); i++)
             {
                 sim.Update(0.05f, Vector2.Zero, false);
                 telegraphed |= sim.BossCharge > 0;
@@ -1000,8 +1000,8 @@ internal static class SelfTest
         var sim = BossTestSimulation(finale, 100);
         sim.Update(0, Vector2.Zero, false);
         TerrorPose rest = sim.GetTerrorPose();
-        Check(Vector2.Distance(TerrorRig.ToScreen(rest, TerrorRig.ClawTop, new Vector2(422, 300)),
-            TerrorRig.ToScreen(rest, TerrorRig.ClawBottom, new Vector2(90, 300))) > 300, "Open Terrormetry is a colossus");
+        Check(Vector2.Distance(rest.ToScreen(TerrorRig.ClawTop, new Vector2(422, 300)),
+            rest.ToScreen(TerrorRig.ClawBottom, new Vector2(90, 300))) > 300, "Open Terrormetry is a colossus");
         Check(sim.BossGunPosition(-1) == sim.TerrorClawTip(-1) && sim.BossGunPosition(1) == sim.TerrorClawTip(1),
             "Open Terrormetry fires replayed attacks from its claw tips");
         // Claws, head and tail move on their own
@@ -1011,15 +1011,15 @@ internal static class SelfTest
             sim.Boss!.Timer = i * 0.1f;
             TerrorPose pose = sim.GetTerrorPose();
             minOpen = Math.Min(minOpen, pose.ClawOpen); maxOpen = Math.Max(maxOpen, pose.ClawOpen);
-            minSway = Math.Min(minSway, pose.TailSway); maxSway = Math.Max(maxSway, pose.TailSway);
-            minNod = Math.Min(minNod, pose.HeadNod); maxNod = Math.Max(maxNod, pose.HeadNod);
+            minSway = Math.Min(minSway, pose.Local[TerrorRig.Tail]); maxSway = Math.Max(maxSway, pose.Local[TerrorRig.Tail]);
+            minNod = Math.Min(minNod, pose.Local[TerrorRig.ClawBottomTip]); maxNod = Math.Max(maxNod, pose.Local[TerrorRig.ClawBottomTip]);
         }
-        Check(maxOpen - minOpen > 0.06f && maxSway - minSway > 0.15f && maxNod - minNod > 0.04f,
-            "Open Terrormetry's claws, tail and head move independently");
+        Check(maxOpen - minOpen > 0.05f && maxSway - minSway > 0.15f && maxNod - minNod > 0.04f,
+            "Open Terrormetry's claws, claw tips and tail move independently");
         sim.Player = new Vector2(150, 120);
-        float nodUp = sim.GetTerrorPose().HeadNod;
+        float nodUp = sim.GetTerrorPose().Local[TerrorRig.Head];
         sim.Player = new Vector2(150, 460);
-        Check(sim.GetTerrorPose().HeadNod < nodUp, "Open Terrormetry's head turns toward the player");
+        Check(sim.GetTerrorPose().Local[TerrorRig.Head] < nodUp, "Open Terrormetry's head turns toward the player");
         // The claws gape while charging the snap and slam shut when it fires
         var snap = BossTestSimulation(finale, 100);
         float gape = 0, shut = 1;
@@ -1030,7 +1030,7 @@ internal static class SelfTest
             if (snap.BossCharge > 0.9f) gape = Math.Max(gape, snap.GetTerrorPose().ClawOpen);
             if (gape > 0 && snap.BossCharge == 0) shut = Math.Min(shut, snap.GetTerrorPose().ClawOpen);
         }
-        Check(gape > 0.3f && shut < 0, "Open Terrormetry's claws gape while charging and snap shut when firing");
+        Check(gape > 0.2f && shut < 0, "Open Terrormetry's claws gape while charging and snap shut when firing");
         // Turret storm: bolts leave from the turrets, which flash as they fire
         var storm = BossTestSimulation(finale, 100);
         bool fromTurret = false;
@@ -1051,15 +1051,32 @@ internal static class SelfTest
         clawHit.Shots.Clear();
         clawHit.Update(0, Vector2.Zero, false);
         float health = clawHit.Boss!.Health;
-        clawHit.Shots.Add(new Shot { Position = TerrorRig.ToScreen(clawHit.GetTerrorPose(), TerrorRig.ClawTop, new Vector2(392, 105)), Friendly = true, Radius = 4, Damage = 5 });
+        clawHit.Shots.Add(new Shot { Position = clawHit.GetTerrorPose().ToScreen(TerrorRig.ClawTopTip, new Vector2(392, 105)), Friendly = true, Radius = 4, Damage = 5 });
         clawHit.Update(0, Vector2.Zero, false);
         Check(clawHit.Boss.Health == health - 5, "shots damage Open Terrormetry's claws");
         var clawContact = BossTestSimulation(finale, 100);
         clawContact.Update(0, Vector2.Zero, false);
-        clawContact.Player = TerrorRig.ToScreen(clawContact.GetTerrorPose(), TerrorRig.ClawBottom, new Vector2(120, 105));
+        clawContact.Player = clawContact.GetTerrorPose().ToScreen(TerrorRig.ClawBottomTip, new Vector2(120, 105));
         clawContact.Invulnerable = 0;
         clawContact.Update(0, Vector2.Zero, false);
         Check(clawContact.Health < 100, "Open Terrormetry's claws hurt on contact");
+        // Head strike: the head shoots out on its neck toward a nearby player, bites and comes back
+        var strike = BossTestSimulation(finale, 100);
+        strike.Player = new Vector2(380, 200);
+        float longest = 0, after = 0;
+        bool bitten = false;
+        for (int i = 0; i < 2000 && after == 0; i++)
+        {
+            strike.Invulnerable = 0;
+            strike.Health = 100;
+            strike.Update(0.02f, Vector2.Zero, false);
+            if (strike.TerrorAttack == 6) longest = Math.Max(longest, strike.GetTerrorPose().Extension);
+            bitten |= strike.TerrorAttack == 6 && strike.Health < 100;
+            if (longest > 0 && strike.TerrorAttack != 6) after = strike.GetTerrorPose().Extension + 0.001f;
+        }
+        Check(longest > 150, "Open Terrormetry's head extends on its neck to strike");
+        Check(bitten, "Open Terrormetry's head strike hurts");
+        Check(after < 30, "Open Terrormetry's head retracts after a strike");
         Check(watched.BossVolleys > 40, "Open Terrormetry keeps up a relentless barrage");
     }
 

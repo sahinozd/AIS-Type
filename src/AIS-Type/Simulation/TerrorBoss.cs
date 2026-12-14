@@ -2,33 +2,68 @@ using Microsoft.Xna.Framework;
 
 namespace AisType;
 
-// How Open Terrormetry's body parts are posed: jaw-like claws, a lunging head and a swaying tail
-internal readonly record struct TerrorPose(Vector2 Center, float Tilt, float ClawOpen, Vector2 HeadOffset, float HeadNod, float TailSway);
+// One frame of Open Terrormetry's skeleton: each bone's local angle and its resulting world placement
+internal sealed class TerrorPose
+{
+    public Vector2 Center;
+    public float Tilt;
+    public readonly float[] Local = new float[TerrorRig.BoneCount];
+    public readonly Vector2[] Pivot = new Vector2[TerrorRig.BoneCount];
+    public readonly float[] Angle = new float[TerrorRig.BoneCount];
+    // Where the neck leaves the chest, and how far the head has been thrust out of it
+    public Vector2 NeckSocket;
+    public Vector2 HeadReach;
+    public float ClawOpen, ClawCurl, JawOpen;
 
-// The shared skeleton of Open Terrormetry. The artwork is one 512x512 ship, nose up, cut into five parts
-// that each turn around their own pivot. Gameplay (hit boxes, muzzles) and drawing both use these transforms,
-// so what you see is exactly what collides.
+    public float Extension => HeadReach.Length();
+
+    public Vector2 ToScreen(int bone, Vector2 point) =>
+        Pivot[bone] + TerrorRig.Rotate((point - TerrorRig.Pivots[bone]) * TerrorRig.Scale, Angle[bone]);
+
+    public Vector2 Forward(int bone) => TerrorRig.Rotate(new Vector2(0, -1), Angle[bone]);
+}
+
+// Open Terrormetry's skeleton. The artwork is one 512x512 ship, nose up, cut into twelve bones: a three-part
+// spine, a head with two jaws on an extending neck, and two claws that each have a root, a grasping tip and a
+// rear spur. Gameplay (hit boxes, muzzles) and drawing both use these transforms, so what you see is exactly
+// what collides.
 internal static class TerrorRig
 {
     public const float Scale = 0.92f;
-    public const int ClawBottom = 0, ClawTop = 1, Tail = 2, Body = 3, Head = 4;
-    public const int PartCount = 5;
+    public const int Chest = 0, Abdomen = 1, Tail = 2, Head = 3, JawLeft = 4, JawRight = 5,
+        ClawBottom = 6, ClawBottomTip = 7, ClawBottomRear = 8, ClawTop = 9, ClawTopTip = 10, ClawTopRear = 11;
+    public const int BoneCount = 12;
+    public const float MaxReach = 340;
     private static readonly Vector2 TextureCenter = new(256, 256);
 
-    // Source rectangles in the artwork, drawn in this order: claws, tail, body, head
+    public static readonly int[] Parents = [-1, Chest, Abdomen, Chest, Head, Head, Chest, ClawBottom, ClawBottom, Chest, ClawTop, ClawTop];
+
+    // Where each bone sits in the artwork
     public static readonly Rectangle[] Sources =
     [
-        new(83, 0, 134, 512), new(295, 0, 134, 512), new(186, 392, 140, 120), new(186, 150, 140, 250), new(168, 0, 176, 170)
+        new(205, 148, 102, 144), new(200, 286, 112, 118), new(190, 398, 132, 114), new(200, 62, 112, 96),
+        new(204, 0, 52, 70), new(256, 0, 52, 70),
+        new(83, 148, 124, 296), new(83, 0, 124, 150), new(83, 442, 124, 70),
+        new(305, 148, 124, 296), new(305, 0, 124, 150), new(305, 442, 124, 70)
     ];
 
+    // Each bone's joint, in artwork coordinates shared with its parent
     public static readonly Vector2[] Pivots =
     [
-        new(215, 300), new(297, 300), new(256, 402), new(256, 256), new(256, 158)
+        new(256, 220), new(256, 290), new(256, 402), new(256, 154),
+        new(246, 66), new(266, 66),
+        new(207, 300), new(120, 150), new(112, 444),
+        new(305, 300), new(392, 150), new(400, 444)
     ];
 
-    // The scanning eye on the nose ridge, the claw tips (bottom, top) and the engine nozzles
-    public static readonly Vector2 Eye = new(256, 92);
-    public static readonly Vector2[] ClawTips = [new(140, 36), new(372, 36)];
+    // Back to front: claws, spine, then head and jaws on top
+    public static readonly int[] DrawOrder =
+        [ClawBottomRear, ClawTopRear, ClawBottom, ClawTop, ClawBottomTip, ClawTopTip, Tail, Abdomen, Chest];
+    public static readonly int[] HeadDrawOrder = [Head, JawLeft, JawRight];
+
+    public static readonly Vector2 Eye = new(256, 112);
+    public static readonly Vector2 Mouth = new(256, 40);
+    public static readonly Vector2 NeckJoint = new(256, 154);
     public static readonly Vector2[] Engines = [new(234, 506), new(256, 511), new(278, 506)];
 
     // Nineteen turrets line the spine; each one aims at the player on its own
@@ -39,38 +74,76 @@ internal static class TerrorRig
         new(232, 401), new(279, 401), new(222, 433), new(289, 433), new(256, 433), new(238, 448), new(273, 448)
     ];
 
-    public static float BaseRotation(in TerrorPose pose) => -MathHelper.PiOver2 + pose.Tilt;
+    public static int SpineBone(Vector2 point) => point.Y < 292 ? Chest : point.Y < 402 ? Abdomen : Tail;
 
-    public static float Angle(in TerrorPose pose, int part) => part switch
+    // Hit capsules per bone; the top claw's are mirrored from the bottom claw's
+    public static readonly (int Bone, Vector2 A, Vector2 B, float Radius)[] Capsules = BuildCapsules();
+
+    private static (int, Vector2, Vector2, float)[] BuildCapsules()
     {
-        ClawBottom => -pose.ClawOpen,
-        ClawTop => pose.ClawOpen,
-        Tail => pose.TailSway,
-        Head => pose.HeadNod,
-        _ => 0
-    };
+        var list = new List<(int, Vector2, Vector2, float)>
+        {
+            (Chest, new(256, 150), new(256, 290), 44), (Abdomen, new(256, 290), new(256, 400), 40),
+            (Tail, new(256, 400), new(256, 500), 30), (Head, new(256, 70), new(256, 152), 32),
+            (JawLeft, new(232, 10), new(246, 64), 12), (JawRight, new(280, 10), new(266, 64), 12)
+        };
+        (int Root, int Tip, int Rear)[] claws = [(ClawBottom, ClawBottomTip, ClawBottomRear), (ClawTop, ClawTopTip, ClawTopRear)];
+        foreach (var (root, tip, rear) in claws)
+        {
+            bool top = root == ClawTop;
+            Vector2 M(float x, float y) => new(top ? 512 - x : x, y);
+            list.Add((root, M(100, 150), M(90, 300), 20));
+            list.Add((root, M(90, 300), M(112, 440), 20));
+            list.Add((root, M(205, 205), M(100, 205), 16));
+            list.Add((root, M(205, 370), M(100, 370), 16));
+            list.Add((tip, M(140, 36), M(108, 150), 18));
+            list.Add((rear, M(112, 444), M(130, 500), 16));
+        }
+        return [.. list];
+    }
 
-    public static Vector2 PivotOnScreen(in TerrorPose pose, int part) =>
-        pose.Center + Rotate((Pivots[part] - TextureCenter) * Scale, BaseRotation(pose)) +
-        (part == Head ? pose.HeadOffset : Vector2.Zero);
-
-    public static Vector2 ToScreen(in TerrorPose pose, int part, Vector2 point) =>
-        PivotOnScreen(pose, part) + Rotate((point - Pivots[part]) * Scale, BaseRotation(pose) + Angle(pose, part));
-
-    // Which spine part a point on the centerline belongs to
-    public static int SpinePart(Vector2 point) => point.Y < 160 ? Head : point.Y > 398 ? Tail : Body;
+    public static float BaseRotation(float tilt) => -MathHelper.PiOver2 + tilt;
 
     public static Vector2 Rotate(Vector2 v, float angle)
     {
         float c = MathF.Cos(angle), s = MathF.Sin(angle);
         return new Vector2(v.X * c - v.Y * s, v.X * s + v.Y * c);
     }
+
+    public static float Wrap(float angle)
+    {
+        while (angle > MathF.PI) angle -= MathHelper.TwoPi;
+        while (angle < -MathF.PI) angle += MathHelper.TwoPi;
+        return angle;
+    }
+
+    // Place every bone from its parent, root first
+    public static void Solve(TerrorPose pose)
+    {
+        float root = BaseRotation(pose.Tilt);
+        pose.Angle[Chest] = root + pose.Local[Chest];
+        pose.Pivot[Chest] = pose.Center + Rotate((Pivots[Chest] - TextureCenter) * Scale, root);
+        for (int bone = 1; bone < BoneCount; bone++)
+        {
+            int parent = Parents[bone];
+            pose.Angle[bone] = pose.Angle[parent] + pose.Local[bone];
+            pose.Pivot[bone] = pose.ToScreen(parent, Pivots[bone]);
+            if (bone == Head)
+            {
+                pose.NeckSocket = pose.Pivot[bone];
+                pose.Pivot[bone] += pose.HeadReach;
+            }
+        }
+    }
 }
 
 internal sealed partial class Simulation
 {
-    public const int TerrorAttackCount = 6;
+    public const int TerrorAttackCount = 7;
     private readonly float[] turretFlash = new float[TerrorRig.Turrets.Length];
+    private Vector2 strikeTarget;
+    private TerrorPose? cachedPose;
+    private (float, float, Vector2, Vector2, float, float) cachedPoseKey;
 
     // The finale's boss: Open Terrormetry, the entity that traced every battle
     public bool IsTerrormetry => LevelIndex == Levels.FinaleIndex;
@@ -85,70 +158,131 @@ internal sealed partial class Simulation
     public TerrorPose GetTerrorPose()
     {
         if (Boss == null) throw new InvalidOperationException("No boss is present.");
+        var key = (Boss.Timer, bossCycleTime, Player, Boss.Position, Boss.HitFlash, Boss.Health);
+        if (cachedPose != null && cachedPoseKey == key) return cachedPose;
+        var pose = new TerrorPose();
         float t = Boss.Timer;
         float charge = BossCharge, firing = BossFiringTime;
         int attack = TerrorAttack;
-        // The claws breathe, gape while charging the snap, slam shut when it fires and slowly reopen
-        float open = 0.07f + 0.045f * MathF.Sin(t * 1.4f);
+        bool enraged = BossEnraged, critical = BossCritical;
+        // A hit makes the whole skeleton flinch
+        float flinch = Boss.HitFlash > 0 ? MathF.Sin(t * 80) * 0.02f : 0;
+
+        pose.Center = Boss.Position + new Vector2(0, MathF.Sin(t * 1.6f) * 5);
+        if (enraged) pose.Center += new Vector2(MathF.Sin(t * 41) * 1.2f, MathF.Cos(t * 37) * 1.2f);
+        pose.Tilt = MathF.Sin(t * 0.55f) * 0.03f;
+
+        // The spine ripples from chest to tail like a living thing
+        float speed = enraged ? 2.2f : 1.4f;
+        pose.Local[TerrorRig.Chest] = MathF.Sin(t * speed) * 0.025f + flinch;
+        pose.Local[TerrorRig.Abdomen] = MathF.Sin(t * speed - 0.8f) * 0.07f - flinch;
+        pose.Local[TerrorRig.Tail] = MathF.Sin(t * speed - 1.6f) * 0.15f * (enraged ? 1.3f : 1);
+
+        // The claws breathe; their tips and rear spurs flex a beat apart
+        float open = 0.04f + 0.03f * MathF.Sin(t * 1.3f);
+        float curl = 0.1f * MathF.Sin(t * 1.9f + 0.5f);
+        float spur = 0.12f * MathF.Sin(t * 1.9f - 0.6f);
         if (attack == 0)
         {
-            if (charge > 0) open += 0.27f * charge;
-            else if (firing >= 0 && firing < 1.6f) open = -0.05f + 0.16f * Math.Clamp((firing - 0.15f) / 1.3f, 0, 1);
+            // Claw snap: the claws gape with tips flared, then slam shut and grasp
+            if (charge > 0) { open += 0.22f * charge; curl = -0.3f * charge; }
+            else if (firing >= 0 && firing < 1.6f)
+            {
+                open = -0.04f + 0.12f * Smooth((firing - 0.15f) / 1.3f);
+                curl = 0.42f * (1 - Smooth((firing - 0.2f) / 1.2f));
+            }
         }
-        if (BossCritical) open += 0.04f * MathF.Sin(t * 13);
-        // The head rears back before the trace beam and lunges while it sweeps
-        var head = new Vector2(MathF.Sin(t * 2.1f) * 3, 0);
+        if (critical) open += 0.035f * MathF.Sin(t * 13);
+        pose.ClawOpen = open;
+        pose.ClawCurl = curl;
+        pose.Local[TerrorRig.ClawBottom] = -open;
+        pose.Local[TerrorRig.ClawTop] = open;
+        pose.Local[TerrorRig.ClawBottomTip] = curl;
+        pose.Local[TerrorRig.ClawTopTip] = -curl;
+        pose.Local[TerrorRig.ClawBottomRear] = -spur;
+        pose.Local[TerrorRig.ClawTopRear] = spur;
+        // Critical damage leaves the lower claw tip hanging limp
+        if (critical) pose.Local[TerrorRig.ClawBottomTip] += 0.3f + 0.05f * MathF.Sin(t * 7);
+
+        // The jaws work slowly, chatter once enraged and gape while the head charges
+        float jaw = 0.06f + 0.05f * MathF.Max(0, MathF.Sin(t * 2.6f));
+        if (enraged) jaw += 0.04f * MathF.Sin(t * 17);
+        if (attack is 2 or 3 or 6 && charge > 0) jaw = 0.08f + 0.38f * charge;
+        if (attack == 2 && firing >= 0 && firing < 1.4f) jaw = 0.4f;
+
+        // Solve the body first: the head hangs from the chest's neck socket
+        TerrorRig.Solve(pose);
+        Vector2 socket = pose.NeckSocket;
+        Vector2 chestForward = pose.Forward(TerrorRig.Chest);
+        Vector2 aimAt = Player;
+        float aimLimit = 0.45f, aimShare = 0.6f;
+        Vector2 reach = chestForward * (MathF.Sin(t * 2.1f) * 3);
         if (attack == 2)
         {
-            if (charge > 0) head.X += 18 * charge;
-            else if (firing >= 0 && firing < 1.4f) head.X -= 38 * MathF.Sin(firing / 1.4f * MathF.PI);
+            // Trace beam: the head rears back, then lunges while it sweeps
+            if (charge > 0) reach -= chestForward * (16 * charge);
+            else if (firing >= 0 && firing < 1.4f) reach += chestForward * (40 * MathF.Sin(firing / 1.4f * MathF.PI));
         }
-        // It glares at the player: the nose dips toward your altitude
-        float aim = Math.Clamp((Player.Y - Boss.Position.Y) / 260f, -1, 1);
-        float nod = -aim * 0.15f + MathF.Sin(t * 1.7f) * 0.03f;
-        bool enraged = BossEnraged;
-        float sway = MathF.Sin(t * (enraged ? 2.1f : 1.25f)) * (enraged ? 0.17f : 0.11f);
-        float tilt = MathF.Sin(t * 0.55f) * 0.035f;
-        var center = Boss.Position + new Vector2(0, MathF.Sin(t * 1.6f) * 5);
-        if (enraged) center += new Vector2(MathF.Sin(t * 41) * 1.2f, MathF.Cos(t * 37) * 1.2f);
-        return new TerrorPose(center, tilt, open, head, nod, sway);
+        if (attack == 6)
+        {
+            // Head strike: the head coils back, shoots out on its neck at where you were, bites and retracts
+            if (firing >= 0) aimAt = strikeTarget;
+            Vector2 toTarget = aimAt - socket;
+            float distance = toTarget.Length();
+            Vector2 direction = distance > 1 ? toTarget / distance : chestForward;
+            aimLimit = 1.1f;
+            aimShare = 1;
+            if (charge > 0)
+            {
+                reach -= direction * (24 * charge);
+                jaw = 0.1f + 0.45f * charge;
+            }
+            else if (firing >= 0 && firing < 1.7f)
+            {
+                float extend = firing < 0.32f ? Smooth(firing / 0.32f)
+                    : firing < 0.62f ? 1 : 1 - Smooth((firing - 0.62f) / 1f);
+                reach += direction * (Math.Clamp(distance - 30, 0, TerrorRig.MaxReach) * extend);
+                jaw = firing < 0.3f ? 0.55f : firing < 0.5f ? -0.05f : 0.06f;
+            }
+        }
+        Vector2 aim = aimAt - (socket + reach);
+        float wanted = MathF.Atan2(aim.Y, aim.X) - MathF.Atan2(chestForward.Y, chestForward.X);
+        pose.Local[TerrorRig.Head] = Math.Clamp(TerrorRig.Wrap(wanted) * aimShare, -aimLimit, aimLimit) + MathF.Sin(t * 1.7f) * 0.03f;
+        pose.HeadReach = reach;
+        pose.JawOpen = jaw;
+        pose.Local[TerrorRig.JawLeft] = -jaw;
+        pose.Local[TerrorRig.JawRight] = jaw;
+        TerrorRig.Solve(pose);
+
+        cachedPose = pose;
+        cachedPoseKey = key;
+        return pose;
     }
 
-    public Vector2 TerrorEye => TerrorRig.ToScreen(GetTerrorPose(), TerrorRig.Head, TerrorRig.Eye);
+    public Vector2 TerrorEye => GetTerrorPose().ToScreen(TerrorRig.Head, TerrorRig.Eye);
+    public Vector2 TerrorMouth => GetTerrorPose().ToScreen(TerrorRig.Head, TerrorRig.Mouth);
 
     // side -1 is the top claw, 1 the bottom claw
     public Vector2 TerrorClawTip(int side) => side < 0
-        ? TerrorRig.ToScreen(GetTerrorPose(), TerrorRig.ClawTop, TerrorRig.ClawTips[1])
-        : TerrorRig.ToScreen(GetTerrorPose(), TerrorRig.ClawBottom, TerrorRig.ClawTips[0]);
+        ? GetTerrorPose().ToScreen(TerrorRig.ClawTopTip, new Vector2(372, 36))
+        : GetTerrorPose().ToScreen(TerrorRig.ClawBottomTip, new Vector2(140, 36));
 
     public Vector2 TerrorTurret(int index)
     {
         Vector2 point = TerrorRig.Turrets[index];
-        return TerrorRig.ToScreen(GetTerrorPose(), TerrorRig.SpinePart(point), point);
+        return GetTerrorPose().ToScreen(TerrorRig.SpineBone(point), point);
     }
 
-    public Vector2 TerrorTail => TerrorRig.ToScreen(GetTerrorPose(), TerrorRig.Tail, new Vector2(256, 498));
+    public Vector2 TerrorTail => GetTerrorPose().ToScreen(TerrorRig.Tail, new Vector2(256, 498));
 
     private bool CollidesWithTerror(Vector2 position, float radius)
     {
         TerrorPose pose = GetTerrorPose();
-        Vector2 At(int part, float x, float y) => TerrorRig.ToScreen(pose, part, new Vector2(x, y));
-        if (NearSegment(position, At(TerrorRig.Head, 256, 14), At(TerrorRig.Head, 256, 150), radius + 33) ||
-            NearSegment(position, At(TerrorRig.Body, 256, 160), At(TerrorRig.Body, 256, 392), radius + 46) ||
-            NearSegment(position, At(TerrorRig.Tail, 256, 402), At(TerrorRig.Tail, 256, 500), radius + 32))
-            return true;
-        for (int claw = TerrorRig.ClawBottom; claw <= TerrorRig.ClawTop; claw++)
-        {
-            // The top claw is the mirror image of the bottom claw in the artwork
-            Vector2 C(float x, float y) => At(claw, claw == TerrorRig.ClawTop ? 512 - x : x, y);
-            if (NearSegment(position, C(140, 40), C(100, 170), radius + 18) ||
-                NearSegment(position, C(100, 170), C(90, 300), radius + 20) ||
-                NearSegment(position, C(90, 300), C(112, 462), radius + 18) ||
-                NearSegment(position, C(205, 205), C(100, 205), radius + 16) ||
-                NearSegment(position, C(205, 355), C(100, 355), radius + 16))
+        foreach (var (bone, a, b, r) in TerrorRig.Capsules)
+            if (NearSegment(position, pose.ToScreen(bone, a), pose.ToScreen(bone, b), radius + r))
                 return true;
-        }
-        return false;
+        // The extended neck is solid too
+        return pose.Extension > 4 && NearSegment(position, pose.NeckSocket, pose.Pivot[TerrorRig.Head], radius + 16);
     }
 
     private void UpdateTerrorTurrets(float dt)
@@ -188,13 +322,14 @@ internal sealed partial class Simulation
                     FireTurret(i, 170 + volley * 6, ((i * 7) % 5 - 2) * 0.035f);
                 break;
             case 2:
-                // Trace beam: the head lunges and sweeps a curtain of lances across the arena
+                // Trace beam: the head lunges and sweeps a curtain of lances from its jaws
                 float progress = volley / (float)Math.Max(1, bossVolleyLimit - 1);
                 float direction = BossAttackIndex / 2 / TerrorAttackCount % 2 == 0 ? 1 : -1;
                 float angle = MathF.PI + (progress - 0.5f) * 1.2f * direction;
                 var heading = new Vector2(MathF.Cos(angle), MathF.Sin(angle));
+                Vector2 mouth = TerrorMouth;
                 for (int k = 0; k < 3; k++)
-                    Hostile(eye - heading * (k * 24), heading * 360, ShotKind.Lance);
+                    Hostile(mouth - heading * (k * 24), heading * 360, ShotKind.Lance);
                 break;
             case 3:
                 // Span spiral: twin spirals of shards wind out of the eye in opposite directions
@@ -227,6 +362,13 @@ internal sealed partial class Simulation
                     Hostile(top, new Vector2(-150 - volley * 14, -95), ShotKind.Bomb);
                     Hostile(bottom, new Vector2(-175 - volley * 14, -40), ShotKind.Bomb);
                 }
+                break;
+            case 6:
+                // Head strike: the target is locked as the head shoots out; at full reach it bites
+                // and sprays shards point-blank, then spits bolts while it retracts
+                if (volley == 0) strikeTarget = PredictedPlayer(TerrorEye, 600);
+                else if (volley == 2) Ring(TerrorMouth, 10, 150, Boss.Timer, ShotKind.Shard);
+                else if (volley is 3 or 5) Aim(TerrorMouth, 230, 0, ShotKind.Bolt);
                 break;
         }
         // Enraged, a rolling turret keeps firing through every attack; critical, the eye adds shard bursts

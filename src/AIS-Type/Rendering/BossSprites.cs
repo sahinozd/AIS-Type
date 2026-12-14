@@ -10,9 +10,9 @@ internal sealed class BossSprites : IDisposable
 {
     private static readonly string[] Files =
     [
-        "oldARIES2.png", "oldCANCER2.png", "oldSCORPIO2.png", "oldGEMINI2.png",
-        "oldVIRGO2.png", "oldSAGITTARIUS2.png", "oldLEO2.png", "oldVIRGO2.png",
-        "oldCAPRICORN2.png"
+        "boss-aries.png", "boss-cancer.png", "boss-scorpio.png", "boss-gemini.png",
+        "boss-virgo.png", "boss-sagittarius.png", "boss-leo.png", "boss-virgo.png",
+        "boss-capricorn.png"
         // The finale's Open Terrormetry has its own multi-part artwork: see TerrorSprite
     ];
 
