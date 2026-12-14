@@ -3,13 +3,13 @@ using Microsoft.Xna.Framework;
 namespace AisType;
 
 internal enum Phase { Flight, Boss, Destruction, Victory, Defeat }
-internal enum PickupKind { Repair, Power, Drone, Spread, Energy, Weapon, Shield }
+internal enum PickupKind { Repair, Power, Drone, Spread, Energy, Weapon, Shield, Missile }
 internal enum ShotKind { Standard, Bolt, Wave, Mine, Homing, Shard, Flak, Bomb, Lance }
 internal enum PodState { Docked, Launched, Returning }
 
 internal readonly record struct PlayerLoadout(
     int Score, int Power, int Drones, bool Spread, float Health, float MaxHealth,
-    float Shield, int UnlockedWeapons)
+    float Shield, int UnlockedWeapons, int Missiles = 0)
 {
     public PlayerLoadout RepairForNextMission() => this with { Health = Math.Min(MaxHealth, Health + 25) };
 
@@ -99,7 +99,12 @@ internal sealed partial class Simulation
     public float MaxHealth = 100;
     public float Shield;
     public int UnlockedWeapons = 1;
+    // Homing rocket pickups collected: each adds one rocket to every launch, two at most
+    public const int MaxMissiles = 2;
+    public int Missiles;
     public float Charge;
+    // The charge ball grows until it is twice the height of the ship, and flies off at that size
+    public static float ChargeRadius(float charge) => 8 + Math.Clamp(charge, 0, 2) * 27.5f;
     public int ChargedShots;
     public float Invulnerable;
     public int Power = 1;
@@ -108,7 +113,7 @@ internal sealed partial class Simulation
     public int Score;
     public float Time;
     // Adaptive pressure rating: how much firepower the player has collected
-    public float Firepower => (Power - 1) * 0.5f + Drones * 0.35f + (Spread ? 0.4f : 0) + (UnlockedWeapons - 1) * 0.55f;
+    public float Firepower => (Power - 1) * 0.5f + Drones * 0.35f + (Spread ? 0.4f : 0) + (UnlockedWeapons - 1) * 0.55f + Missiles * 0.3f;
     public Phase Phase = Phase.Flight;
     public Actor? Boss;
     public float BossMaxHealth;
@@ -142,7 +147,7 @@ internal sealed partial class Simulation
     }
 
     public PlayerLoadout CaptureLoadout() =>
-        new(Score, Power, Drones, Spread, Health, MaxHealth, Shield, UnlockedWeapons);
+        new(Score, Power, Drones, Spread, Health, MaxHealth, Shield, UnlockedWeapons, Missiles);
 
     public void RestoreLoadout(PlayerLoadout loadout)
     {
@@ -154,10 +159,10 @@ internal sealed partial class Simulation
         MaxHealth = loadout.MaxHealth;
         Shield = loadout.Shield;
         UnlockedWeapons = loadout.UnlockedWeapons;
+        Missiles = Math.Clamp(loadout.Missiles, 0, MaxMissiles);
     }
 
-    public void Update(float dt, Vector2 movement, bool firing, bool charging = false, bool missiles = false,
-        bool podLaunch = false)
+    public void Update(float dt, Vector2 movement, bool firing, bool charging = false, bool podLaunch = false)
     {
         if (Phase is Phase.Victory or Phase.Defeat) return;
         dt = Math.Clamp(dt, 0, 0.05f);
@@ -192,17 +197,20 @@ internal sealed partial class Simulation
         if (Phase == Phase.Destruction) return;
 
         MissileCooldown = Math.Max(0, MissileCooldown - dt);
-        // Second expansion found in the levels: homing rockets, launching with the main guns
-        if ((missiles || firing) && MissileCooldown <= 0 && UnlockedWeapons >= 4)
+        // Homing rockets launch automatically with the main guns: one rocket per rocket pickup
+        if (firing && MissileCooldown <= 0 && Missiles > 0)
         {
-            // Rockets always launch as one pair: two homing missiles at most
-            for (int side = -1; side <= 1; side += 2)
+            // A single rocket alternates between the upper and lower launcher; two launch as a pair
+            for (int i = 0; i < Missiles; i++)
+            {
+                int side = Missiles == 1 ? (MissileLaunches % 2 == 0 ? -1 : 1) : (i == 0 ? -1 : 1);
                 Shots.Add(new Shot
                 {
                     Position = Player + new Vector2(10, side * 14),
                     Velocity = new Vector2(260, side * 90),
                     Damage = 4 + Power * 0.5f, Radius = 6, Friendly = true, Kind = ShotKind.Homing
                 });
+            }
             MissileCooldown = 1.9f;
             MissileLaunches++;
         }
@@ -219,8 +227,9 @@ internal sealed partial class Simulation
         {
             if (Charge >= 0.5f)
             {
-                AddShot(Player + new Vector2(34, 0), new Vector2(480, 0),
-                    5 + Power * 1.5f + Charge * 4, true, 10 + Charge * 3);
+                float radius = ChargeRadius(Charge);
+                AddShot(Player + new Vector2(34 + radius, 0), new Vector2(480, 0),
+                    5 + Power * 1.5f + Charge * 4, true, radius);
                 ChargedShots++;
             }
             Charge = 0;
@@ -595,7 +604,8 @@ internal sealed partial class Simulation
                 MaxHealth = Math.Min(175, MaxHealth + 25);
                 Health = Math.Min(MaxHealth, Health + (MaxHealth - previousMax) + 10);
                 break;
-            case PickupKind.Weapon: UnlockedWeapons = Math.Min(4, UnlockedWeapons + 1); break;
+            case PickupKind.Weapon: UnlockedWeapons = Math.Min(3, UnlockedWeapons + 1); break;
+            case PickupKind.Missile: Missiles = Math.Min(MaxMissiles, Missiles + 1); break;
             case PickupKind.Shield: Shield = Math.Min(100, Shield + 35); break;
         }
     }
@@ -604,7 +614,7 @@ internal sealed partial class Simulation
 
     // Upgrades the ship still lacks: power, drones, spread, weapons and hull extensions
     private int MissingUpgrades =>
-        (3 - Power) + (3 - Drones) + (Spread ? 0 : 1) + (4 - UnlockedWeapons) + (int)MathF.Ceiling((175 - MaxHealth) / 25);
+        (3 - Power) + (3 - Drones) + (Spread ? 0 : 1) + (3 - UnlockedWeapons) + (MaxMissiles - Missiles) + (int)MathF.Ceiling((175 - MaxHealth) / 25);
 
     // Kills between drops: every 11 for a new ship, stretching to 20 as it nears a full loadout
     public int DropInterval => 11 + (int)MathF.Round(9 * (1 - Math.Min(MissingUpgrades, 12) / 12f));
@@ -620,16 +630,18 @@ internal sealed partial class Simulation
             PickupKind.Drone => Drones < 3,
             PickupKind.Spread => !Spread,
             PickupKind.Energy => MaxHealth < 175,
-            PickupKind.Weapon => UnlockedWeapons < 4,
+            PickupKind.Weapon => UnlockedWeapons < 3,
+            PickupKind.Missile => Missiles < MaxMissiles,
             _ => Shield < 50 && Time - lastShieldDrop >= ShieldDropInterval
         };
     }
 
     private PickupKind? NextUsefulDrop()
     {
-        for (int i = 0; i < 7; i++)
+        int kinds = Enum.GetValues<PickupKind>().Length;
+        for (int i = 0; i < kinds; i++)
         {
-            var kind = (PickupKind)(dropCount++ % 7);
+            var kind = (PickupKind)(dropCount++ % kinds);
             if (!IsUsefulDrop(kind)) continue;
             if (kind == PickupKind.Shield) lastShieldDrop = Time;
             return kind;
@@ -641,12 +653,13 @@ internal sealed partial class Simulation
     private PickupKind? CacheReward()
     {
         if (LevelIndex == Levels.All.Length - 1)
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 5; i++)
             {
-                var kind = new[] { PickupKind.Weapon, PickupKind.Power, PickupKind.Drone, PickupKind.Spread }[gearCount++ % 4];
+                var kind = new[] { PickupKind.Weapon, PickupKind.Missile, PickupKind.Power, PickupKind.Drone, PickupKind.Spread }[gearCount++ % 5];
                 if (IsUsefulDrop(kind)) return kind;
             }
         if (IsUsefulDrop(PickupKind.Weapon)) return PickupKind.Weapon;
+        if (IsUsefulDrop(PickupKind.Missile)) return PickupKind.Missile;
         return NextUsefulDrop();
     }
 
@@ -665,7 +678,7 @@ internal sealed partial class Simulation
         for (int i = 0; i < Power; i++)
             AddShot(Player + new Vector2(25, (i - (Power - 1) * 0.5f) * 11),
                 new Vector2(590, 0), 1.5f + Power * 0.3f, true, 4);
-        // Expansions found in the levels: first the blue laser, then the red one, then rockets
+        // Expansions found in the levels: first the blue laser, then the red one
         if (UnlockedWeapons >= 2)
             for (int i = 0; i < UnlockedWeapons - 1 && i < 2; i++)
                 Shots.Add(new Shot

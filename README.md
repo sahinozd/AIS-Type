@@ -35,9 +35,8 @@ The first build restores MonoGame from NuGet. The game opens in a resizable wind
 ## Controls
 
 - Arrow keys or WASD: move
-- Hold Space or J: fire your full combined arsenal; once found, homing rockets launch automatically whenever they are reloaded
-- Hold K to charge, then release for a powerful shot
-- Hold L to launch rockets manually without firing the guns (after finding the rocket expansion)
+- Hold Space or J: fire your full combined arsenal; each rocket pickup you collect (two at most) adds a homing rocket that launches automatically whenever the rockets are reloaded
+- Hold K, Left Shift or C to charge while you keep steering, then release for a powerful shot: a full charge is a ball twice the height of your ship
 - F or H: launch the front pod forward (after collecting the third drone); press again to call it back quickly
 - Enter: start or continue
 - P or Escape: pause and resume

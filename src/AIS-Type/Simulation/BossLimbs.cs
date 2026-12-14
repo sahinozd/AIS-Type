@@ -8,7 +8,7 @@ internal enum BossLimbStyle
     Hydraulic,  // Aries: hydraulic arms with energy fins
     Pincers,    // Cancer: armored crab claws that gape while charging and snap shut on the attack
     Stingers,   // Scorpio: segmented tails that whip in waves and end in venom stingers
-    Glitch,     // Gemini: wireframe twin arms that glitch and jump between positions
+    Twins,      // Gemini: twin arms that mirror each other, with square joints and boxy blasters
     Fins,       // Pisces: long fins that beat in a swimming stroke around dispatcher stalks
     Lances,     // Sagittarius: long lances that draw back while charging and thrust on the attack
     Paws,       // Leo: heavy clawed paws that take turns pounding
@@ -67,18 +67,14 @@ internal sealed partial class Simulation
                 Vector2 wingTip = elbow + new Vector2(30 + 32 * MathF.Sin(phase * 0.9f), side * (70 + 16 * MathF.Cos(phase)));
                 return new BossArmPose(shoulder, elbow, gun, wingTip);
             }
-            case BossLimbStyle.Glitch:
+            case BossLimbStyle.Twins:
             {
-                float phase = t * 1.2f + side * 0.5f;
-                // Now and then a limb loses its reference and jumps to a corrupted position
-                int frame = (int)MathF.Floor(t * 7);
-                Vector2 glitch = Noise(frame, side + 3) > 0.8f
-                    ? new Vector2(Noise(frame, side + 11) * 48 - 24, Noise(frame, side + 23) * 48 - 24)
-                    : Vector2.Zero;
+                // The same phase on both sides: the arms move as exact mirror images
+                float phase = t * 1.2f;
                 Vector2 shoulder = p + new Vector2(-6, side * 64);
-                Vector2 elbow = shoulder + new Vector2(-44 - 24 * MathF.Sin(phase), side * (44 + 18 * MathF.Cos(phase))) + glitch * 0.5f;
-                Vector2 gun = elbow + new Vector2(-56 - 22 * MathF.Cos(phase * 1.3f), side * (10 + 20 * MathF.Sin(phase * 1.2f))) + glitch;
-                Vector2 wingTip = elbow + new Vector2(30 + 28 * MathF.Cos(phase), side * (58 + 20 * MathF.Sin(phase))) + glitch * 0.3f;
+                Vector2 elbow = shoulder + new Vector2(-44 - 24 * MathF.Sin(phase), side * (44 + 18 * MathF.Cos(phase)));
+                Vector2 gun = elbow + new Vector2(-56 - 22 * MathF.Cos(phase * 1.3f), side * (10 + 20 * MathF.Sin(phase * 1.2f)));
+                Vector2 wingTip = elbow + new Vector2(30 + 28 * MathF.Cos(phase), side * (58 + 20 * MathF.Sin(phase)));
                 return new BossArmPose(shoulder, elbow, gun, wingTip);
             }
             case BossLimbStyle.Fins:
@@ -151,12 +147,5 @@ internal sealed partial class Simulation
         float whole = MathF.Floor(t * 2);
         float step = Math.Clamp((t * 2 - whole) * 4, 0, 1);
         return (whole + step * step * (3 - 2 * step)) / 2;
-    }
-
-    // A repeatable pseudo-random value in [0, 1) for a frame number
-    internal static float Noise(int frame, int salt)
-    {
-        float value = MathF.Sin(frame * 12.9898f + salt * 78.233f) * 43758.547f;
-        return value - MathF.Floor(value);
     }
 }

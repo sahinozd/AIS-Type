@@ -96,8 +96,8 @@ internal sealed partial class AisGame
                     Spike(arm.WingTip, arm.WingTip + Direction(arm.Elbow, arm.WingTip) * 22, 8);
                     Chain(arm.Shoulder, arm.Elbow, arm.Gun, 4, 0, 0.5f, 26, 14, 0, true);
                     break;
-                case BossLimbStyle.Glitch:
-                    DrawGlitchBack(arm, side);
+                case BossLimbStyle.Twins:
+                    DrawTwinBack(arm);
                     break;
                 case BossLimbStyle.Fins:
                     DrawFin(arm, side);
@@ -174,8 +174,8 @@ internal sealed partial class AisGame
                     Chain(arm.Shoulder, arm.Elbow, gun, 4, 0.5f, 1, 26, 14, 5, true);
                     DrawStinger(gun, forward, glow);
                     break;
-                case BossLimbStyle.Glitch:
-                    DrawGlitchFront(arm, gun, side, glow);
+                case BossLimbStyle.Twins:
+                    DrawTwinFront(arm, gun, glow);
                     break;
                 case BossLimbStyle.Fins:
                     Segment(arm.Elbow, gun, 12, 12);
@@ -256,20 +256,7 @@ internal sealed partial class AisGame
         art.Glow(tip, 7 + pulse * 4, PixelArt.Additive(glow, pulse));
     }
 
-    // ---- Gemini: twin arms that glitch between positions ----
-    private bool LimbGlitching(int side)
-    {
-        int frame = (int)MathF.Floor(simulation.Boss!.Timer * 7);
-        return Simulation.Noise(frame, side + 3) > 0.8f;
-    }
-
-    private void GhostLine(Vector2 start, Vector2 end, float thickness, bool glitching)
-    {
-        float split = glitching ? 7 : 3;
-        art.Line(start + new Vector2(split, 0), end + new Vector2(split, 0), thickness, PixelArt.Additive(new Color(255, 60, 90), 0.4f));
-        art.Line(start - new Vector2(split, 0), end - new Vector2(split, 0), thickness, PixelArt.Additive(new Color(60, 220, 255), 0.4f));
-    }
-
+    // ---- Gemini: mirrored twin arms with square joints and boxy blasters ----
     private void SquareJoint(Vector2 at, float half)
     {
         art.Box(at.X - half - 2, at.Y - half - 2, half * 2 + 4, half * 2 + 4, LimbOutline);
@@ -277,36 +264,22 @@ internal sealed partial class AisGame
         art.Box(at.X - half, at.Y - half, half * 2, half * 0.6f, PixelArt.Shade(LimbMetal, 1.3f));
     }
 
-    private void DrawGlitchBack(BossArmPose arm, int side)
+    private void DrawTwinBack(BossArmPose arm)
     {
-        bool glitching = LimbGlitching(side);
-        GhostLine(arm.Shoulder, arm.Elbow, 18, glitching);
-        GhostLine(arm.Elbow, arm.WingTip, 9, glitching);
         Segment(arm.Elbow, arm.WingTip, 11, 6);
         SquareJoint(arm.WingTip, 8);
         Segment(arm.Shoulder, arm.Elbow, 24, 2);
     }
 
-    private void DrawGlitchFront(BossArmPose arm, Vector2 gun, int side, Color glow)
+    private void DrawTwinFront(BossArmPose arm, Vector2 gun, Color glow)
     {
-        bool glitching = LimbGlitching(side);
-        GhostLine(arm.Elbow, gun, 14, glitching);
         Segment(arm.Elbow, gun, 18, 11);
         SquareJoint(arm.Elbow, 11);
-        float split = glitching ? 7 : 3;
-        art.Box(gun.X - 44 + split, gun.Y - 12, 50, 24, PixelArt.Additive(new Color(255, 60, 90), 0.35f));
-        art.Box(gun.X - 44 - split, gun.Y - 12, 50, 24, PixelArt.Additive(new Color(60, 220, 255), 0.35f));
         art.Box(gun.X - 46, gun.Y - 14, 54, 28, LimbOutline);
         art.Box(gun.X - 44, gun.Y - 12, 50, 24, PixelArt.Shade(LimbMetal, 0.7f));
         art.Box(gun.X - 44, gun.Y - 12, 50, 9, LimbMetal);
         art.Box(gun.X - 44, gun.Y - 12, 50, 3, PixelArt.Shade(LimbMetal, 1.5f));
         art.Glow(gun + new Vector2(-40, 0), 6, PixelArt.Additive(glow, 1f));
-        // A torn slice through the arm while it glitches
-        if (glitching)
-        {
-            Vector2 at = Vector2.Lerp(arm.Shoulder, gun, 0.55f);
-            art.Box(at.X - 46, at.Y - 2, 92, 4, PixelArt.Additive(Color.White, 0.7f));
-        }
     }
 
     // ---- Pisces: fins that beat around dispatcher stalks ----

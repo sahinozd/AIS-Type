@@ -98,6 +98,7 @@ internal sealed partial class AisGame
             PickupKind.Drone => new Color(110, 220, 255),
             PickupKind.Weapon => new Color(200, 120, 255),
             PickupKind.Shield => new Color(96, 170, 255),
+            PickupKind.Missile => new Color(255, 130, 90),
             _ => Gold
         };
         art.Glow(p, 32, PixelArt.Additive(tone, 0.4f + 0.15f * MathF.Sin(clock * 5)));
@@ -129,7 +130,7 @@ internal sealed partial class AisGame
         }
         if (shot.Radius > 8)
         {
-            art.Glow(p, shot.Radius * 3.2f, PixelArt.Additive(accent, 0.75f));
+            art.Glow(p, shot.Radius * 1.6f + 14, PixelArt.Additive(accent, 0.75f));
             art.Sphere(p, shot.Radius, Color.Lerp(accent, Color.White, 0.45f), 1.2f);
             art.Glow(p, shot.Radius * 0.7f, PixelArt.Additive(Color.White, 1f));
             return;
