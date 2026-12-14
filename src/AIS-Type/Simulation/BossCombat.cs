@@ -41,7 +41,8 @@ internal sealed partial class Simulation
         for (int side = -1; side <= 1; side += 2)
         {
             BossArmPose arm = GetBossArmPose(side);
-            if (NearSegment(position, arm.Shoulder, arm.Elbow, radius + 16) ||
+            if (NearSegment(position, LimbRoot(side), arm.Shoulder, radius + 12) ||
+                NearSegment(position, arm.Shoulder, arm.Elbow, radius + 16) ||
                 NearSegment(position, arm.Elbow, arm.Gun, radius + 14) ||
                 NearSegment(position, arm.Elbow, arm.WingTip, radius + 14) ||
                 Vector2.DistanceSquared(position, arm.Gun) < MathF.Pow(radius + 25, 2))

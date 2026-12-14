@@ -20,7 +20,27 @@ internal sealed partial class Simulation
 {
     public BossLimbStyle LimbStyle => (BossLimbStyle)Math.Min(LevelIndex, (int)BossLimbStyle.Cranes);
 
+    // How far each boss's limbs are pushed forward (x) and outward (y) so they reach past its own
+    // silhouette, measured from the artwork: the large Cancer and Leo hulls need the longest reach
+    private static readonly Vector2[] LimbReach =
+    [
+        new(-70, 10), new(-150, 0), new(-60, 30), new(-50, 10), new(0, 5),
+        new(0, -15), new(-110, 10), new(0, 0), new(-40, 25)
+    ];
+
+    // Where every limb is rooted, inside the hull, so each limb stays attached to the body
+    public Vector2 LimbRoot(int side) =>
+        (Boss ?? throw new InvalidOperationException("No boss is present.")).Position + new Vector2(-8, side * 8);
+
     public BossArmPose GetBossArmPose(int side)
+    {
+        BossArmPose raw = RawArmPose(side);
+        Vector2 reach = LimbReach[Math.Min(LevelIndex, LimbReach.Length - 1)];
+        var offset = new Vector2(reach.X, side * reach.Y);
+        return raw with { Elbow = raw.Elbow + offset, Gun = raw.Gun + offset, WingTip = raw.WingTip + offset };
+    }
+
+    private BossArmPose RawArmPose(int side)
     {
         if (Boss == null) throw new InvalidOperationException("No boss is present.");
         float t = Boss.Timer, charge = BossCharge, lunge = BossLunge;

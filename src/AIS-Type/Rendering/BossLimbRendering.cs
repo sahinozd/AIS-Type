@@ -5,8 +5,8 @@ namespace AisType;
 // Each mission boss has its own kind of limb. Limbs are built from the boss's own artwork:
 // segments are plated with a strip of its hull, outlined like the sprite, and the details are
 // painted in the hull's main color with the same hard shading bands. The pose comes from the
-// simulation, so what is seen is exactly what collides. The upper limb is drawn behind the
-// hull; the forearm and its weapon are drawn on top so they stay visible on the largest hulls.
+// simulation, so what is seen is exactly what collides. Whole limbs are drawn behind the hull,
+// rooted inside it, and reach out past its silhouette.
 internal sealed partial class AisGame
 {
     private Color LimbMetal => Color.Lerp(bosses.Palette(levelIndex), BossSprites.HullTint(levelIndex), 0.2f);
@@ -21,8 +21,11 @@ internal sealed partial class AisGame
         return d.LengthSquared() > 0.01f ? Vector2.Normalize(d) : new Vector2(-1, 0);
     }
 
-    private static Vector2 Bezier(Vector2 a, Vector2 b, Vector2 c, float t) =>
-        (1 - t) * (1 - t) * a + 2 * (1 - t) * t * b + t * t * c;
+    // A smooth curve through a, b and c that reaches b exactly halfway along, so a limb bends at
+    // its elbow where the other parts join it (a Catmull-Rom spline, which does not overshoot)
+    private static Vector2 Spline(Vector2 a, Vector2 b, Vector2 c, float t) => t < 0.5f
+        ? Vector2.CatmullRom(a, a, b, c, t * 2)
+        : Vector2.CatmullRom(a, b, c, c, t * 2 - 1);
 
     // A plated segment with the sprite's dark outline and a lit edge
     private void Segment(Vector2 start, Vector2 end, float thickness, int seed)
@@ -59,11 +62,11 @@ internal sealed partial class AisGame
     // A chain of plated links along a curve, thinning toward its end
     private void Chain(Vector2 a, Vector2 b, Vector2 c, int links, float from, float to, float thick, float thin, int seed, bool joints)
     {
-        Vector2 previous = Bezier(a, b, c, from);
+        Vector2 previous = Spline(a, b, c, from);
         for (int i = 1; i <= links; i++)
         {
             float t = from + (to - from) * i / links;
-            Vector2 next = Bezier(a, b, c, t);
+            Vector2 next = Spline(a, b, c, t);
             float thickness = MathHelper.Lerp(thick, thin, t);
             Segment(previous, next, thickness, seed + i);
             if (joints) Joint(previous, thickness * 0.5f);
@@ -71,12 +74,15 @@ internal sealed partial class AisGame
         }
     }
 
-    // The upper limbs, behind the hull artwork
+    // The upper limbs; drawn before the hull, like everything else on the limbs
     private void DrawBossLimbs()
     {
         for (int side = -1; side <= 1; side += 2)
         {
             BossArmPose arm = simulation.GetBossArmPose(side);
+            // A plated root ties every limb to the body
+            Segment(simulation.LimbRoot(side), arm.Shoulder, 20, 40);
+            Joint(arm.Shoulder, 15);
             switch (simulation.LimbStyle)
             {
                 case BossLimbStyle.Pincers:
@@ -146,7 +152,7 @@ internal sealed partial class AisGame
         }
     }
 
-    // The forearms and weapons ride on top of the artwork and kick back when they fire
+    // The forearms and weapons, also behind the hull; the weapons kick back when they fire
     private void DrawBossGuns()
     {
         float recoil = simulation.BossMuzzleFlash > 0 ? simulation.BossMuzzleFlash / 0.12f * 7 : 0;
@@ -356,10 +362,10 @@ internal sealed partial class AisGame
     // ---- Taurus: the Pipeline Hydra's necks and heads ----
     private void DrawPipeNeck(Vector2 a, Vector2 b, Vector2 c, float from, float to, int links, float thickness, int seed)
     {
-        Vector2 previous = Bezier(a, b, c, from);
+        Vector2 previous = Spline(a, b, c, from);
         for (int i = 1; i <= links; i++)
         {
-            Vector2 next = Bezier(a, b, c, from + (to - from) * i / links);
+            Vector2 next = Spline(a, b, c, from + (to - from) * i / links);
             Segment(previous, next, thickness, seed + i);
             // Pipe flanges between the sections
             Vector2 across = Rotate(Direction(previous, next), MathHelper.PiOver2) * (thickness * 0.65f);

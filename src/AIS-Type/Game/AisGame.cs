@@ -1057,12 +1057,15 @@ internal sealed partial class AisGame : Game
                 if (simulation.IsTerrormetry) terror.Draw(batch, art, simulation, clock, look);
                 else
                 {
-                    if (simulation.Phase == Phase.Boss) DrawBossLimbs();
+                    if (simulation.Phase == Phase.Boss)
+                    {
+                        DrawBossLimbs();
+                        DrawBossGuns();
+                    }
                     bosses.Draw(batch, art, boss, levelIndex, clock, look);
                 }
                 if (simulation.Phase == Phase.Boss && !simulation.IsTerrormetry)
                 {
-                    DrawBossGuns();
                     DrawBossWeapons();
                 }
             }
