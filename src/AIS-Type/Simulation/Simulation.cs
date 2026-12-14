@@ -279,15 +279,27 @@ internal sealed partial class Simulation
         {
             Boss.Timer += dt;
             Boss.HitFlash = Math.Max(0, Boss.HitFlash - dt);
-            float horizontal = 790 + MathF.Sin(Boss.Timer * (0.6f + LevelIndex * 0.05f)) * (15 + LevelIndex * 2)
-                - BossLunge * (35 + LevelIndex * 4);
-            Boss.Position.X = MathHelper.Lerp(Boss.Position.X, horizontal, Math.Min(1, dt * 1.5f));
-            float patternY = 275 + MathF.Sin(Boss.Timer * (0.65f + LevelIndex * 0.06f)) * (38 + LevelIndex * 2)
-                + MathF.Sin(Boss.Timer * (1.3f + LevelIndex * 0.05f) + LevelIndex) * (8 + LevelIndex);
-            // The boss hunts the player's altitude, more aggressively once enraged
-            float hunt = BossEnraged ? 0.55f : 0.3f;
-            float desiredY = MathHelper.Lerp(patternY, Math.Clamp(Player.Y, 150, 400), hunt);
-            Boss.Position.Y = MathHelper.Lerp(Boss.Position.Y, desiredY, Math.Min(1, dt * 2.2f));
+            if (IsTerrormetry)
+            {
+                // The colossus barely fits the arena: it drifts slowly and only partly follows your altitude
+                float driftX = 785 + MathF.Sin(Boss.Timer * 0.45f) * 18;
+                Boss.Position.X = MathHelper.Lerp(Boss.Position.X, driftX, Math.Min(1, dt * 1.2f));
+                float driftY = 272 + MathF.Sin(Boss.Timer * 0.5f) * 26;
+                float followY = MathHelper.Lerp(driftY, Math.Clamp(Player.Y, 225, 320), BossEnraged ? 0.5f : 0.3f);
+                Boss.Position.Y = MathHelper.Lerp(Boss.Position.Y, followY, Math.Min(1, dt * 1.4f));
+            }
+            else
+            {
+                float horizontal = 790 + MathF.Sin(Boss.Timer * (0.6f + LevelIndex * 0.05f)) * (15 + LevelIndex * 2)
+                    - BossLunge * (35 + LevelIndex * 4);
+                Boss.Position.X = MathHelper.Lerp(Boss.Position.X, horizontal, Math.Min(1, dt * 1.5f));
+                float patternY = 275 + MathF.Sin(Boss.Timer * (0.65f + LevelIndex * 0.06f)) * (38 + LevelIndex * 2)
+                    + MathF.Sin(Boss.Timer * (1.3f + LevelIndex * 0.05f) + LevelIndex) * (8 + LevelIndex);
+                // The boss hunts the player's altitude, more aggressively once enraged
+                float hunt = BossEnraged ? 0.55f : 0.3f;
+                float desiredY = MathHelper.Lerp(patternY, Math.Clamp(Player.Y, 150, 400), hunt);
+                Boss.Position.Y = MathHelper.Lerp(Boss.Position.Y, desiredY, Math.Min(1, dt * 2.2f));
+            }
             if (CollidesWithBoss(Player, 10))
                 HurtPlayer(30);
             if (Phase == Phase.Defeat) return;
@@ -914,7 +926,7 @@ internal sealed partial class Simulation
         Phase = Phase.Boss;
         // Terrain already on screen scrolls away; no new outcrops or pipes appear in the arena
         bossScroll = Scroll + Width;
-        // Open Telemetry is a colossus that traced every previous boss.
+        // Open Terrormetry is a colossus that traced every previous boss.
         // Every boss gains reinforced armor against a heavily armed player.
         bool finale = LevelIndex == Levels.All.Length - 1;
         BossMaxHealth = (finale ? 1400 : 320 + LevelIndex * 70) + (int)(Firepower * 110);

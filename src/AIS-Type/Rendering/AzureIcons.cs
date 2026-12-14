@@ -3,7 +3,7 @@ using Microsoft.Xna.Framework.Graphics;
 
 namespace AisType;
 
-// Official Azure service icons for the rescued resources (and the Open Telemetry
+// Official Azure service icons for the rescued resources (and the Open Terrormetry
 // target), with procedural fallbacks for services without a bundled icon file.
 // The source files are kept unchanged; at load time each icon is cleaned up for
 // the dark game scenes: opaque white backgrounds are removed, empty padding is
@@ -57,7 +57,7 @@ internal sealed class AzureIcons : IDisposable
         }
         else
         {
-            // OpenTelemetry: orange rings with an observing core
+            // Open Terrormetry emblem: orange rings with an observing core
             art.Ellipse(x, y, r, r, new Color(245, 168, 0));
             art.Ellipse(x, y, r * 0.66f, r * 0.66f, new Color(20, 24, 40));
             art.Ellipse(x, y, r * 0.34f, r * 0.34f, new Color(66, 92, 199));

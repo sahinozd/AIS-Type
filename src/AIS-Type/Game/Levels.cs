@@ -37,12 +37,12 @@ internal static class Levels
         new("THE FINAL AGREEMENT", "INTEGRATION ACCOUNT", "THE LEGACY KING",
             "FREE THE LAST B2B ARTIFACTS", "B2B ARTIFACTS READY",
             new(36, 21, 43), new(113, 42, 63), new(255, 128, 132), 8),
-        new("THE OBSERVABILITY NEXUS", "OPEN TELEMETRY", "OPEN TELEMETRY",
+        new("THE OBSERVABILITY NEXUS", "OPEN TERRORMETRY", "OPEN TERRORMETRY",
             "DESTROY THE ENTITY THAT TRACED IT ALL", "ALL TRACES PURGED",
             new(30, 22, 36), new(96, 62, 46), new(255, 198, 96), 9)
     ];
 
-    // The last mission is the Observability Nexus. Open Telemetry is not a resource to
+    // The last mission is the Observability Nexus. Open Terrormetry is not a resource to
     // rescue but the end boss itself: it is destroyed, never added to the platform.
     public static int FinaleIndex => All.Length - 1;
 

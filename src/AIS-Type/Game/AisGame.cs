@@ -11,11 +11,16 @@ internal sealed partial class AisGame : Game
 {
     private readonly GraphicsDeviceManager graphics;
     private readonly bool smokeTest;
+    // Development preview: start at the finale's destruction scene and closing movie, without touching the save
+    private readonly bool previewEnding;
+    // Development preview: start at the finale boss's approach with the stripped finale loadout, without touching the save
+    private readonly bool previewFinale;
     private SpriteBatch batch = null!;
     private RenderTarget2D canvas = null!;
     private PixelArt art = null!;
     private NebulaBackground backgrounds = null!;
     private BossSprites bosses = null!;
+    private TerrorSprite terror = null!;
     private AzureIcons azureIcons = null!;
     private GameAudio? audio;
     private bool muted;
@@ -36,9 +41,11 @@ internal sealed partial class AisGame : Game
     private static readonly Color Muted = new(139, 173, 190);
     private static readonly Color Gold = new(255, 207, 123);
 
-    public AisGame(bool smokeTest = false)
+    public AisGame(bool smokeTest = false, bool previewEnding = false, bool previewFinale = false)
     {
         this.smokeTest = smokeTest;
+        this.previewEnding = previewEnding;
+        this.previewFinale = previewFinale;
         graphics = new GraphicsDeviceManager(this)
         {
             PreferredBackBufferWidth = 1440,
@@ -105,6 +112,7 @@ internal sealed partial class AisGame : Game
         art = new PixelArt(GraphicsDevice, batch);
         backgrounds = new NebulaBackground(GraphicsDevice);
         bosses = new BossSprites(GraphicsDevice);
+        terror = new TerrorSprite(GraphicsDevice);
         azureIcons = new AzureIcons(GraphicsDevice);
         LoadPostProcessing();
         try { audio = new GameAudio(); }
@@ -114,6 +122,21 @@ internal sealed partial class AisGame : Game
             Console.Error.WriteLine("Audio unavailable: " + error.Message);
         }
         savedGame = SaveGame.Read();
+        if (previewEnding)
+        {
+            levelIndex = Levels.All.Length - 1;
+            simulation = new Simulation(levelIndex);
+            audio?.SetLevel(levelIndex);
+            ChangeScreen(Screen.Deployment);
+        }
+        if (previewFinale)
+        {
+            levelIndex = Levels.FinaleIndex;
+            simulation = FinalePreview();
+            checkpoint = simulation.CaptureLoadout();
+            audio?.SetLevel(levelIndex);
+            ChangeScreen(Screen.Briefing);
+        }
     }
 
     protected override void UnloadContent()
@@ -121,6 +144,7 @@ internal sealed partial class AisGame : Game
         audio?.Dispose();
         backgrounds.Dispose();
         bosses.Dispose();
+        terror.Dispose();
         azureIcons.Dispose();
         UnloadPostProcessing();
         art.Dispose();
@@ -159,6 +183,14 @@ internal sealed partial class AisGame : Game
         }
         warnedBoss = false;
         ChangeScreen(Screen.Briefing);
+    }
+
+    // The finale a few seconds before Open Terrormetry arrives, with the loadout the finale strips you to
+    private Simulation FinalePreview()
+    {
+        var finale = new Simulation(Levels.FinaleIndex) { Time = Simulation.FlightDuration - 4 };
+        finale.RestoreLoadout(new PlayerLoadout(0, 1, 0, false, 100, 100, 0, 1).StripForFinale());
+        return finale;
     }
 
     private void ContinueSavedGame((int Level, PlayerLoadout Loadout) save)
@@ -342,14 +374,14 @@ internal sealed partial class AisGame : Game
                 if (Pressed(keys, Keys.Escape) || Pressed(keys, Keys.P)) ChangeScreen(Screen.Playing);
                 break;
             case Screen.Deployment:
-                // The finale has no rescue: it plays the shorter Open Telemetry destruction scene
+                // The finale has no rescue: it plays the shorter Open Terrormetry destruction scene
                 bool destroyed = Levels.IsFinale(levelIndex);
                 if (screenTime >= (destroyed ? 11 : 17) || (screenTime > (destroyed ? 4.5f : 10.5f) && Pressed(keys, Keys.Enter)))
                 {
                     if (destroyed)
                     {
                         // The run is complete: clear the saved progress
-                        if (!smokeTest) SaveGame.Clear();
+                        if (!smokeTest && !previewEnding && !previewFinale) SaveGame.Clear();
                         savedGame = null;
                         ChangeScreen(Screen.Ending);
                     }
@@ -361,7 +393,7 @@ internal sealed partial class AisGame : Game
                 {
                     // Restart the mission with the weapons held at death; score and hull reset
                     PlayerLoadout retry = simulation.CaptureLoadout().RetryFrom(checkpoint);
-                    simulation = new Simulation(levelIndex);
+                    simulation = previewFinale ? FinalePreview() : new Simulation(levelIndex);
                     simulation.RestoreLoadout(retry);
                     audio?.SetBoss(false);
                     warnedBoss = false;
@@ -917,7 +949,7 @@ internal sealed partial class AisGame : Game
                 art.Box(x, y, 170, 86, Ink * 0.9f);
                 if (Levels.IsFinale(i))
                 {
-                    // Open Telemetry is no hostage: it is the captor, marked for destruction
+                    // Open Terrormetry is no hostage: it is the captor, marked for destruction
                     Color amber = Levels.All[i].Accent;
                     art.Frame(x, y, 170, 86, amber * pulse, 2);
                     azureIcons.Draw(batch, art, i, new Vector2(x + 85, y + 31), 36);
@@ -932,7 +964,7 @@ internal sealed partial class AisGame : Game
                     art.Box(x + 29 + bar * 36, y + 8, 3, 49, new Color(255, 110, 125) * 0.7f);
                 art.Text(Levels.All[i].Resource, x + 85, y + 64, 1, White, true);
             }
-            IntroCaption("OPEN TELEMETRY HAS IMPRISONED THE SERVICES.", "RESCUE THEM. THEN DESTROY THE CAPTOR.");
+            IntroCaption("OPEN TERRORMETRY HAS IMPRISONED THE SERVICES.", "RESCUE THEM. THEN DESTROY THE CAPTOR.");
         }
         else
         {
@@ -995,9 +1027,13 @@ internal sealed partial class AisGame : Game
                 var look = new BossLook(simulation.BossCharge, boss.HitFlash, simulation.BossEnraged, simulation.BossCritical,
                     simulation.BossEnraged ? new Color(255, 105, 104) : simulation.Level.Accent,
                     simulation.Phase == Phase.Destruction ? simulation.DestructionTime / 3 : 0);
-                if (simulation.Phase == Phase.Boss) DrawBossLimbs();
-                bosses.Draw(batch, art, boss, levelIndex, clock, look);
-                if (simulation.Phase == Phase.Boss)
+                if (simulation.IsTerrormetry) terror.Draw(batch, art, simulation, clock, look);
+                else
+                {
+                    if (simulation.Phase == Phase.Boss) DrawBossLimbs();
+                    bosses.Draw(batch, art, boss, levelIndex, clock, look);
+                }
+                if (simulation.Phase == Phase.Boss && !simulation.IsTerrormetry)
                 {
                     DrawBossGuns();
                     DrawBossWeapons();
@@ -1275,8 +1311,8 @@ internal sealed partial class AisGame : Game
         art.Line(center + new Vector2(0, inner), center + new Vector2(0, outer), 2, color);
     }
 
-    // Open Telemetry is the end boss: after the finale it is destroyed, not rescued
-    private void DrawTelemetryDestroyed(Level level, float t)
+    // Open Terrormetry is the end boss: after the finale it is destroyed, not rescued
+    private void DrawTerrormetryDestroyed(Level level, float t)
     {
         art.Box(0, 0, 960, 540, Ink * 0.7f);
         art.Box(0, 0, 960, 42, Ink);
@@ -1338,7 +1374,7 @@ internal sealed partial class AisGame : Game
         if (t > 3.1f)
         {
             float pulse = 0.8f + 0.2f * MathF.Sin(clock * 5);
-            art.Text("OPEN TELEMETRY", 480, 64, 4, level.Accent * pulse, true);
+            art.Text("OPEN TERRORMETRY", 480, 64, 4, level.Accent * pulse, true);
             art.Text("DESTROYED", 480, 108, 4, red * pulse, true);
         }
         if (t > 4.2f) art.Text("ALL SPANS DROPPED. ALL METRICS LOST. ALL LOGS PURGED.", 480, 396, 2, White, true);
@@ -1351,7 +1387,7 @@ internal sealed partial class AisGame : Game
         Level l = simulation.Level;
         if (Levels.IsFinale(levelIndex))
         {
-            DrawTelemetryDestroyed(l, screenTime);
+            DrawTerrormetryDestroyed(l, screenTime);
             return;
         }
         if (screenTime < 3)
@@ -1662,7 +1698,7 @@ internal sealed partial class AisGame : Game
         Panel(120, 65, 720, 405, simulation.Level.Accent);
         art.Text("PLATFORM ONLINE", 480, 112, 4, White, true);
         art.Text("ALL NINE RESOURCES RESCUED", 480, 175, 2, simulation.Level.Accent, true);
-        art.Text("OPEN TELEMETRY IS DESTROYED. NO MORE TRACES.", 480, 226, 2, White, true);
+        art.Text("OPEN TERRORMETRY IS DESTROYED. NO MORE TRACES.", 480, 226, 2, White, true);
         art.Text("THE MIGRATION IS COMPLETE. 200 OK.", 480, 255, 2, Muted, true);
         art.Text($"FINAL SCORE {simulation.Score:000000}", 480, 316, 2, Gold, true);
         art.Text("THANKS FOR PLAYING", 480, 376, 2, White, true);
