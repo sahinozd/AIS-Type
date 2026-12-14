@@ -55,6 +55,9 @@ internal sealed class Shot
     public ShotKind Kind;
     public float Age;
     public float WavePhase;
+    // Set on a charged shot: it pierces everything on its way to the edge of the screen, and
+    // remembers what it has struck so each enemy and the boss take its damage only once
+    public List<Actor>? Struck;
 }
 
 internal sealed class Pickup
@@ -228,8 +231,11 @@ internal sealed partial class Simulation
             if (Charge >= 0.5f)
             {
                 float radius = ChargeRadius(Charge);
-                AddShot(Player + new Vector2(34 + radius, 0), new Vector2(480, 0),
-                    5 + Power * 1.5f + Charge * 4, true, radius);
+                Shots.Add(new Shot
+                {
+                    Position = Player + new Vector2(34 + radius, 0), Velocity = new Vector2(480, 0),
+                    Damage = 5 + Power * 1.5f + Charge * 4, Friendly = true, Radius = radius, Struck = []
+                });
                 ChargedShots++;
             }
             Charge = 0;
@@ -420,11 +426,11 @@ internal sealed partial class Simulation
             shot.Position += shot.Velocity * dt;
             if (shot.Kind == ShotKind.Wave)
                 shot.Position += LaserOffset(shot, shot.Age) - LaserOffset(shot, shot.Age - dt);
-            bool remove = shot.Position.X < -40 || shot.Position.X > Width + 40 ||
+            bool remove = shot.Position.X < -40 || shot.Position.X > Width + 40 + (shot.Struck != null ? shot.Radius : 0) ||
                           shot.Position.Y < 45 || shot.Position.Y > Height + 20 ||
                           (shot.Kind == ShotKind.Homing && shot.Age > 6);
             // Shots break on the ceiling, the floor and the pipe walls
-            if (!remove && (shot.Position.Y < CeilingAt(shot.Position.X) - 3 || shot.Position.Y > FloorAt(shot.Position.X) + 3))
+            if (!remove && shot.Struck == null && (shot.Position.Y < CeilingAt(shot.Position.X) - 3 || shot.Position.Y > FloorAt(shot.Position.X) + 3))
             {
                 if (shot.Kind == ShotKind.Bomb) BurstBomb(shot.Position);
                 else if (shot.Kind == ShotKind.Mine && !shot.Friendly) DetonateMine(shot.Position);
@@ -458,17 +464,21 @@ internal sealed partial class Simulation
                 {
                     Actor enemy = Enemies[e];
                     if (Vector2.DistanceSquared(shot.Position, enemy.Position) >= MathF.Pow(shot.Radius + enemy.Radius, 2)) continue;
+                    if (shot.Struck?.Contains(enemy) == true) continue;
                     enemy.Health -= shot.Damage;
                     enemy.HitFlash = 0.14f;
-                    remove = true;
                     if (enemy.Health <= 0) KillEnemy(e);
+                    // A charged shot keeps going through every enemy in its path
+                    if (shot.Struck != null) { shot.Struck.Add(enemy); continue; }
+                    remove = true;
                     break;
                 }
-                if (!remove && Boss != null && BossVulnerable && CollidesWithBoss(shot.Position, shot.Radius))
+                if (!remove && Boss != null && BossVulnerable && shot.Struck?.Contains(Boss) != true && CollidesWithBoss(shot.Position, shot.Radius))
                 {
                     Boss.Health -= shot.Damage;
                     Boss.HitFlash = 0.1f;
-                    remove = true;
+                    if (shot.Struck != null) shot.Struck.Add(Boss);
+                    else remove = true;
                     if (Boss.Health <= 0)
                     {
                         Score += 5000 + LevelIndex * 1000;

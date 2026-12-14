@@ -301,10 +301,18 @@ internal static class SelfTest
         Check(steering.Player.X > before.X + 70 && steering.Player.Y < before.Y - 70 && steering.Charge > 0,
             "the ship moves freely in every direction while charging");
         var impact = new Simulation(0, 42) { Charge = 2 };
-        var target = new Actor { Position = impact.Player + new Vector2(56, 0), Radius = 10, Health = 30 };
+        var target = new Actor { Position = impact.Player + new Vector2(56, 0), Radius = 10, Health = 300 };
+        var behind = new Actor { Position = impact.Player + new Vector2(300, 0), Radius = 10, Health = 300 };
         impact.Enemies.Add(target);
+        impact.Enemies.Add(behind);
         impact.Update(0.01f, Vector2.Zero, false);
-        Check(target.Health < 20 && impact.Shots.All(s => !s.Friendly), "charged shot damages target once");
+        Shot orb = impact.Shots.Single(s => s.Friendly);
+        float afterFirstHit = target.Health;
+        for (int i = 0; i < 40; i++) impact.Update(0.01f, Vector2.Zero, false);
+        Check(afterFirstHit < 290 && target.Health == afterFirstHit, "charged shot damages a target once while passing through it");
+        Check(behind.Health < 290 && impact.Shots.Contains(orb), "charged shot pierces on to the targets behind");
+        for (int i = 0; i < 300 && impact.Shots.Contains(orb); i++) impact.Update(0.01f, Vector2.Zero, false);
+        Check(!impact.Shots.Contains(orb) && orb.Position.X > Simulation.Width + orb.Radius, "charged shot flies on until it leaves the screen at the right");
         CheckBossCombat();
         CheckMissilesAndLasers();
         CheckEnemyCombat();
