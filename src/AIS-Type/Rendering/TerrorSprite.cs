@@ -23,9 +23,9 @@ internal sealed class TerrorSprite : IDisposable
         turret = Load(device, "boss-terrormetry-turret.png");
     }
 
-    private static Texture2D Load(GraphicsDevice device, string file)
+    internal static Texture2D Load(GraphicsDevice device, string file, string folder = "Bosses")
     {
-        using FileStream stream = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Content", "Bosses", file));
+        using FileStream stream = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Content", folder, file));
         Texture2D texture = Texture2D.FromStream(device, stream);
         var pixels = new Color[texture.Width * texture.Height];
         texture.GetData(pixels);

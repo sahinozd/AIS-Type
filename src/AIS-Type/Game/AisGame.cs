@@ -21,6 +21,7 @@ internal sealed partial class AisGame : Game
     private NebulaBackground backgrounds = null!;
     private BossSprites bosses = null!;
     private TerrorSprite terror = null!;
+    private Texture2D pinky = null!;
     private AzureIcons azureIcons = null!;
     private GameAudio? audio;
     private bool muted;
@@ -113,6 +114,7 @@ internal sealed partial class AisGame : Game
         backgrounds = new NebulaBackground(GraphicsDevice);
         bosses = new BossSprites(GraphicsDevice);
         terror = new TerrorSprite(GraphicsDevice);
+        pinky = TerrorSprite.Load(GraphicsDevice, "cutscene-pinky.png", "Cutscenes");
         azureIcons = new AzureIcons(GraphicsDevice);
         LoadPostProcessing();
         try { audio = new GameAudio(); }
@@ -145,6 +147,7 @@ internal sealed partial class AisGame : Game
         backgrounds.Dispose();
         bosses.Dispose();
         terror.Dispose();
+        pinky.Dispose();
         azureIcons.Dispose();
         UnloadPostProcessing();
         art.Dispose();
@@ -1527,35 +1530,57 @@ internal sealed partial class AisGame : Game
         art.Box(0, 0, 960, 540, Ink * 0.72f);
         float reveal = Math.Min(1, screenTime / 1.2f);
         Color gold = new(255, 211, 110);
+        // After three seconds the trophy slides aside to make room for the pinky
+        float aside = Math.Clamp((screenTime - 3) / 0.7f, 0, 1);
+        aside = aside * aside * (3 - 2 * aside);
+        float cx = 480 - 175 * aside;
         // Rotating sparkle burst behind the trophy
         for (int i = 0; i < 18; i++)
         {
             float angle = i * MathHelper.TwoPi / 18 + clock * 0.4f;
             float len = (120 + 36 * MathF.Sin(clock * 2 + i)) * reveal;
-            art.Line(new Vector2(480, 262), new Vector2(480 + MathF.Cos(angle) * len, 262 + MathF.Sin(angle) * len * 0.6f),
+            art.Line(new Vector2(cx, 262), new Vector2(cx + MathF.Cos(angle) * len, 262 + MathF.Sin(angle) * len * 0.6f),
                 2, gold * (0.1f + 0.05f * MathF.Sin(clock * 3 + i)));
         }
-        art.Ellipse(480, 262, 150 * reveal, 95 * reveal, gold * 0.1f);
+        art.Ellipse(cx, 262, 150 * reveal, 95 * reveal, gold * 0.1f);
         // The trophy cup
-        art.Ellipse(480, 238, 56 * reveal, 42 * reveal, gold);
-        art.Ellipse(480, 230, 44 * reveal, 30 * reveal, new Color(255, 240, 180));
-        art.Box(480 - 40 * reveal, 238, 80 * reveal, 26, gold);
-        art.Box(472, 264, 16, 22, gold * 0.85f);
-        art.Box(452, 286, 56, 12, gold);
-        art.Box(444, 298, 72, 8, new Color(173, 128, 54));
-        art.Text("$", 480, 226, 3, new Color(120, 80, 20), true);
+        art.Ellipse(cx, 238, 56 * reveal, 42 * reveal, gold);
+        art.Ellipse(cx, 230, 44 * reveal, 30 * reveal, new Color(255, 240, 180));
+        art.Box(cx - 40 * reveal, 238, 80 * reveal, 26, gold);
+        art.Box(cx - 8, 264, 16, 22, gold * 0.85f);
+        art.Box(cx - 28, 286, 56, 12, gold);
+        art.Box(cx - 36, 298, 72, 8, new Color(173, 128, 54));
+        art.Text("$", cx, 226, 3, new Color(120, 80, 20), true);
         float shine = (clock * 160) % 520 - 140;
-        art.Line(new Vector2(420 + shine * 0.2f, 206), new Vector2(430 + shine * 0.2f, 290), 5, Color.White * 0.25f);
+        art.Line(new Vector2(cx - 60 + shine * 0.2f, 206), new Vector2(cx - 50 + shine * 0.2f, 290), 5, Color.White * 0.25f);
 
         art.Text("THE FINAL TROPHY", 480, 86, 2, Muted, true);
         if (screenTime > 1.1f)
             art.Text("ONE MILLION DOLLARS", 480, 122, 4, gold, true);
         if (screenTime > 2.1f)
             art.Text("OF AZURE CREDITS", 480, 168, 2, White, true);
-        if (screenTime > 3)
-            art.Text("... RAISES PINKY TO LIPS ...", 480, 352, 2, Muted, true);
+        if (screenTime > 3.2f)
+            DrawPinky(Math.Min(1, (screenTime - 3.2f) / 0.9f), gold);
         if (screenTime > 4)
             art.Text("TIME TO BUILD THE INTEGRATION OF A LIFETIME", 480, 398, 2, simulation.Level.Accent, true);
+    }
+
+    // The pinky-to-lips portrait scans in line by line, like an old video feed locking on
+    private void DrawPinky(float appear, Color gold)
+    {
+        const float Left = 500, Top = 186, Width = 300, Height = 200;
+        float cx = Left + Width / 2, cy = Top + Height * 0.46f;
+        art.Ellipse(cx, cy, 168 * appear, 116 * appear, gold * (0.07f + 0.02f * MathF.Sin(clock * 4)));
+        // Each art pixel is 4 texture pixels, so reveal whole art rows
+        int rows = (int)(pinky.Height / 4 * appear) * 4;
+        if (rows > 0)
+        {
+            float shown = Height * rows / pinky.Height;
+            batch.Draw(pinky, new Rectangle((int)Left, (int)Top, (int)Width, (int)MathF.Ceiling(shown)),
+                new Rectangle(0, 0, pinky.Width, rows), Color.White * (0.35f + 0.65f * appear));
+            if (appear < 1)
+                art.Box(Left + 30, Top + shown - 1, Width - 60, 2, PixelArt.Additive(gold) * 0.8f);
+        }
     }
 
     private void DrawEndingWorkflow(float t)
