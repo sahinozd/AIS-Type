@@ -63,6 +63,13 @@ internal sealed class Pickup
     public PickupKind Kind;
 }
 
+internal sealed class ScorePopup
+{
+    public Vector2 Position;
+    public string Text = "";
+    public float Life = 1.4f;
+}
+
 internal sealed class Particle
 {
     public Vector2 Position;
@@ -82,6 +89,7 @@ internal sealed partial class Simulation
     public readonly List<Shot> Shots = [];
     public readonly List<Pickup> Pickups = [];
     public readonly List<Particle> Particles = [];
+    public readonly List<ScorePopup> Popups = [];
     public readonly Random Random;
     public readonly int LevelIndex;
     public readonly Level Level;
@@ -486,19 +494,20 @@ internal sealed partial class Simulation
         if (enemy.Kind == 8)
         {
             Score += 1000;
-            Pickups.Add(new Pickup
+            if (CacheReward() is PickupKind reward)
+                Pickups.Add(new Pickup { Position = enemy.Position, Kind = reward });
+            else
             {
-                Position = enemy.Position,
-                Kind = LevelIndex == Levels.All.Length - 1
-                    ? new[] { PickupKind.Weapon, PickupKind.Power, PickupKind.Drone, PickupKind.Spread }[gearCount++ % 4]
-                    : UnlockedWeapons < 4 ? PickupKind.Weapon : NextUsefulDrop() ?? PickupKind.Repair
-            });
+                // A ship that has everything turns the cache into bonus points
+                Score += CacheBonus;
+                Popups.Add(new ScorePopup { Position = enemy.Position, Text = "+" + CacheBonus });
+            }
         }
         else if (enemy.Kind == 13)
         {
             Score += 400;
         }
-        else if (++enemiesSinceDrop >= 11)
+        else if (++enemiesSinceDrop >= DropInterval)
         {
             enemiesSinceDrop = 0;
             // Only drop upgrades the player can still use; a maxed ship gets nothing
@@ -546,6 +555,12 @@ internal sealed partial class Simulation
 
     private void UpdateParticles(float dt)
     {
+        for (int i = Popups.Count - 1; i >= 0; i--)
+        {
+            Popups[i].Position.Y -= 34 * dt;
+            Popups[i].Life -= dt;
+            if (Popups[i].Life <= 0) Popups.RemoveAt(i);
+        }
         for (int i = Particles.Count - 1; i >= 0; i--)
         {
             Particle p = Particles[i];
@@ -573,26 +588,54 @@ internal sealed partial class Simulation
         }
     }
 
+    public const int CacheBonus = 2000;
+
+    // Upgrades the ship still lacks: power, drones, spread, weapons and hull extensions
+    private int MissingUpgrades =>
+        (3 - Power) + (3 - Drones) + (Spread ? 0 : 1) + (4 - UnlockedWeapons) + (int)MathF.Ceiling((175 - MaxHealth) / 25);
+
+    // Kills between drops: every 11 for a new ship, stretching to 20 as it nears a full loadout
+    public int DropInterval => 11 + (int)MathF.Round(9 * (1 - Math.Min(MissingUpgrades, 12) / 12f));
+
+    // A kind is useful only if the ship can still use it and none is already floating on screen
+    private bool IsUsefulDrop(PickupKind kind)
+    {
+        if (Pickups.Any(p => p.Kind == kind)) return false;
+        return kind switch
+        {
+            PickupKind.Repair => Health < MaxHealth * 0.6f,
+            PickupKind.Power => Power < 3,
+            PickupKind.Drone => Drones < 3,
+            PickupKind.Spread => !Spread,
+            PickupKind.Energy => MaxHealth < 175,
+            PickupKind.Weapon => UnlockedWeapons < 4,
+            _ => Shield < 50 && Time - lastShieldDrop >= ShieldDropInterval
+        };
+    }
+
     private PickupKind? NextUsefulDrop()
     {
         for (int i = 0; i < 7; i++)
         {
             var kind = (PickupKind)(dropCount++ % 7);
-            bool useful = kind switch
-            {
-                PickupKind.Repair => Health < MaxHealth - 1,
-                PickupKind.Power => Power < 3,
-                PickupKind.Drone => Drones < 3,
-                PickupKind.Spread => !Spread,
-                PickupKind.Energy => MaxHealth < 175,
-                PickupKind.Weapon => UnlockedWeapons < 4,
-                _ => Shield < 50 && Time - lastShieldDrop >= ShieldDropInterval && !Pickups.Any(p => p.Kind == PickupKind.Shield)
-            };
-            if (!useful) continue;
+            if (!IsUsefulDrop(kind)) continue;
             if (kind == PickupKind.Shield) lastShieldDrop = Time;
             return kind;
         }
         return null;
+    }
+
+    // Caches hold gear: weapons first, the finale rotates through all gear; nothing useful means bonus points
+    private PickupKind? CacheReward()
+    {
+        if (LevelIndex == Levels.All.Length - 1)
+            for (int i = 0; i < 4; i++)
+            {
+                var kind = new[] { PickupKind.Weapon, PickupKind.Power, PickupKind.Drone, PickupKind.Spread }[gearCount++ % 4];
+                if (IsUsefulDrop(kind)) return kind;
+            }
+        if (IsUsefulDrop(PickupKind.Weapon)) return PickupKind.Weapon;
+        return NextUsefulDrop();
     }
 
     // Two side drones fly beside the hull; the third upgrade is the front pod on the nose
