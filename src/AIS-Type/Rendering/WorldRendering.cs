@@ -130,9 +130,8 @@ internal sealed partial class AisGame
         }
         if (shot.Radius > 8)
         {
-            art.Glow(p, shot.Radius * 1.6f + 14, PixelArt.Additive(accent, 0.75f));
-            art.Sphere(p, shot.Radius, Color.Lerp(accent, Color.White, 0.45f), 1.2f);
-            art.Glow(p, shot.Radius * 0.7f, PixelArt.Additive(Color.White, 1f));
+            // The charged shot: its size tells how long it was charged
+            DrawPlasmaOrb(p, shot.Radius, Math.Clamp((shot.Radius - 8) / 55, 0, 1), shot.Velocity, shot.GetHashCode() % 97);
             return;
         }
         Vector2 dir = shot.Velocity.LengthSquared() > 1 ? Vector2.Normalize(shot.Velocity) : Vector2.UnitX;

@@ -1092,10 +1092,7 @@ internal sealed partial class AisGame : Game
             // The ball grows in front of the nose, where the charged shot will leave from
             float radius = Simulation.ChargeRadius(simulation.Charge);
             var ball = new Vector2(simulation.Player.X + 34 + radius, simulation.Player.Y);
-            float pulse = 1 + 0.04f * MathF.Sin(clock * 18);
-            art.Glow(ball, radius * 1.6f + 14, PixelArt.Additive(simulation.Level.Accent, 0.6f));
-            art.Sphere(ball, radius * pulse, Color.Lerp(simulation.Level.Accent, White, 0.6f), 1.2f);
-            art.Glow(ball, radius * 0.6f, PixelArt.Additive(Color.White, 0.8f));
+            DrawPlasmaOrb(ball, radius, simulation.Charge / 2, Vector2.Zero, 0);
         }
         // Explosion sparks add light instead of painting over the scene
         batch.End();
