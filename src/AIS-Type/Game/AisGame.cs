@@ -358,9 +358,11 @@ internal sealed partial class AisGame : Game
                 Vector2 movement = new(
                     (keys.IsKeyDown(Keys.Right) || keys.IsKeyDown(Keys.D) ? 1 : 0) - (keys.IsKeyDown(Keys.Left) || keys.IsKeyDown(Keys.A) ? 1 : 0),
                     (keys.IsKeyDown(Keys.Down) || keys.IsKeyDown(Keys.S) ? 1 : 0) - (keys.IsKeyDown(Keys.Up) || keys.IsKeyDown(Keys.W) ? 1 : 0));
-                bool firing = keys.IsKeyDown(Keys.Space) || keys.IsKeyDown(Keys.J);
                 // Charge with K, or with Left Shift or C so the left hand can charge while the right steers
                 bool charging = keys.IsKeyDown(Keys.K) || keys.IsKeyDown(Keys.LeftShift) || keys.IsKeyDown(Keys.C);
+                // The charge key also fires every gun: holding fire, charge and a direction at once is three keys,
+                // which many keyboards cannot report together (W + J + K drops the W), so two keys are enough
+                bool firing = keys.IsKeyDown(Keys.Space) || keys.IsKeyDown(Keys.J) || charging;
                 bool podLaunch = Pressed(keys, Keys.F) || Pressed(keys, Keys.H);
                 int previousPodLaunches = simulation.PodLaunches;
                 float previousHealth = simulation.Health;
@@ -1308,7 +1310,7 @@ internal sealed partial class AisGame : Game
         {
             { "ARROWS / WASD", "MOVE" },
             { "SPACE / J", "FIRE ALL GUNS" },
-            { "K / SHIFT / C", "HOLD TO CHARGE" },
+            { "K / SHIFT / C", "CHARGE + FIRE" },
             { "F / H", "LAUNCH FRONT POD" },
             { "M", "MUTE" },
             { "F11", "FULLSCREEN" }
