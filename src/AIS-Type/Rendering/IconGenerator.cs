@@ -30,7 +30,8 @@ internal static partial class IconGenerator
 
     // The icon design on a 256x256 grid. Any point can be sampled, so the art can be rendered at
     // any size; without the rounded corners the sky continues past the edges for full-bleed layers.
-    private static Color Sample(float x, float y, bool rounded)
+    // With playerShip the player's own sprite flies in place of the drawn fighter (the Android icons).
+    private static Color Sample(float x, float y, bool rounded, bool playerShip = false)
     {
         int px = (int)MathF.Floor(x), py = (int)MathF.Floor(y);
         if (rounded)
@@ -54,10 +55,16 @@ internal static partial class IconGenerator
         float cloud = 0;
         foreach ((float ox, float oy, float cr) in new[] { (168f, 74f, 30f), (200f, 88f, 24f), (140f, 88f, 24f), (170f, 97f, 27f) })
         {
-            float d = MathF.Sqrt((x - ox) * (x - ox) + (y - oy) * (y - oy));
+            float cy = playerShip ? oy - 18 : oy;
+            float d = MathF.Sqrt((x - ox) * (x - ox) + (y - cy) * (y - cy));
             if (d < cr) cloud = Math.Max(cloud, Math.Min(1, (cr - d) / 6));
         }
         if (cloud > 0) rgb = Vector3.Lerp(rgb, new Vector3(208, 232, 246), cloud * 0.9f);
+        if (playerShip)
+        {
+            rgb = PlayerShipLayer(x, y, rgb);
+            return new Color((int)rgb.X, (int)rgb.Y, (int)rgb.Z, 255);
+        }
 
         // Braided red and blue lasers ahead of the nose
         if (x is >= 196 and <= 242)

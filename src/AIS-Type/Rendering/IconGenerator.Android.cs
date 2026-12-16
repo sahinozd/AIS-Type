@@ -38,6 +38,123 @@ internal static partial class IconGenerator
         Console.WriteLine("Android icons and splash images written to " + resources);
     }
 
+    // Where the player's ship sits on the 256x256 design grid, flying right like in the game
+    private const float ShipCenterX = 124, ShipCenterY = 156, ShipLength = 168;
+    private static (int Width, int Height, Vector4[] Pixels)? playerSprite;
+
+    // The braided lasers, the exhaust and the player's sprite, over the sky and cloud
+    private static Vector3 PlayerShipLayer(float x, float y, Vector3 rgb)
+    {
+        if (x is >= 204 and <= 248)
+        {
+            float wave = 10 * MathF.Sin((x - 204) / 7.5f);
+            if (MathF.Abs(y - ShipCenterY - wave) < 3.2f) rgb = new Vector3(96, 180, 255);
+            if (MathF.Abs(y - ShipCenterY + wave) < 3.2f) rgb = new Vector3(255, 84, 96);
+        }
+        if (x is >= 16 and <= 52)
+        {
+            float halfFlame = 12 * (x - 16) / 36;
+            if (MathF.Abs(y - ShipCenterY) < halfFlame)
+            {
+                float glow = 1 - MathF.Abs(y - ShipCenterY) / Math.Max(1, halfFlame);
+                rgb = new Vector3(255, MathHelper.Lerp(150, 230, glow), MathHelper.Lerp(60, 150, glow));
+            }
+        }
+
+        (int width, int height, Vector4[] pixels) = playerSprite ??= LoadPlayerSprite();
+        // The sprite points up; turned a quarter clockwise it points right, as the game draws it
+        float unit = ShipLength / height;
+        float col = width / 2f + (y - ShipCenterY) / unit - 0.5f;
+        float row = height / 2f - (x - ShipCenterX) / unit - 0.5f;
+        int c0 = (int)MathF.Floor(col), r0 = (int)MathF.Floor(row);
+        float fx = col - c0, fy = row - r0;
+        Vector4 Texel(int c, int r) => c < 0 || r < 0 || c >= width || r >= height ? Vector4.Zero : pixels[r * width + c];
+        Vector4 p = Vector4.Lerp(Vector4.Lerp(Texel(c0, r0), Texel(c0 + 1, r0), fx),
+            Vector4.Lerp(Texel(c0, r0 + 1), Texel(c0 + 1, r0 + 1), fx), fy);
+        return rgb * (1 - p.W) + new Vector3(p.X, p.Y, p.Z);
+    }
+
+    // The game's player sprite, brightened the same way the game does, as premultiplied colours
+    private static (int, int, Vector4[]) LoadPlayerSprite()
+    {
+        (int width, int height, byte[] rgba) = ReadPng(Path.Combine(AppContext.BaseDirectory, "Content", "Ships", "ship-player.png"));
+        var pixels = new Vector4[width * height];
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            float a = rgba[i * 4 + 3] / 255f;
+            float r = Math.Min(255, rgba[i * 4] * 1.35f + 5), g = Math.Min(255, rgba[i * 4 + 1] * 1.35f + 8), b = Math.Min(255, rgba[i * 4 + 2] * 1.35f + 15);
+            pixels[i] = new Vector4(r * a, g * a, b * a, a);
+        }
+        return (width, height, pixels);
+    }
+
+    // Reads an 8-bit RGB or RGBA, non-interlaced PNG, which is what the game's sprites are
+    private static (int Width, int Height, byte[] Rgba) ReadPng(string path)
+    {
+        byte[] file = File.ReadAllBytes(path);
+        int ReadInt(int at) => file[at] << 24 | file[at + 1] << 16 | file[at + 2] << 8 | file[at + 3];
+        int width = 0, height = 0, channels = 4;
+        using var idat = new MemoryStream();
+        for (int at = 8; at < file.Length;)
+        {
+            int length = ReadInt(at);
+            string type = System.Text.Encoding.ASCII.GetString(file, at + 4, 4);
+            if (type == "IHDR")
+            {
+                width = ReadInt(at + 8);
+                height = ReadInt(at + 12);
+                if (file[at + 16] != 8 || file[at + 18] != 0 || file[at + 20] != 0 || file[at + 17] is not (2 or 6))
+                    throw new NotSupportedException(path + " is not an 8-bit RGB or RGBA PNG");
+                channels = file[at + 17] == 6 ? 4 : 3;
+            }
+            else if (type == "IDAT") idat.Write(file, at + 8, length);
+            at += length + 12;
+        }
+
+        idat.Position = 0;
+        using var inflated = new MemoryStream();
+        using (var zlib = new ZLibStream(idat, CompressionMode.Decompress)) zlib.CopyTo(inflated);
+        byte[] data = inflated.ToArray();
+        int stride = width * channels;
+        var image = new byte[height * stride];
+        for (int y = 0; y < height; y++)
+        {
+            byte filter = data[y * (stride + 1)];
+            for (int x = 0; x < stride; x++)
+            {
+                int raw = data[y * (stride + 1) + 1 + x];
+                int left = x >= channels ? image[y * stride + x - channels] : 0;
+                int up = y > 0 ? image[(y - 1) * stride + x] : 0;
+                int upLeft = x >= channels && y > 0 ? image[(y - 1) * stride + x - channels] : 0;
+                int predicted = filter switch
+                {
+                    1 => left,
+                    2 => up,
+                    3 => (left + up) / 2,
+                    4 => Paeth(left, up, upLeft),
+                    _ => 0
+                };
+                image[y * stride + x] = (byte)(raw + predicted);
+            }
+        }
+
+        var rgba = new byte[width * height * 4];
+        for (int i = 0; i < width * height; i++)
+        {
+            rgba[i * 4] = image[i * channels];
+            rgba[i * 4 + 1] = image[i * channels + 1];
+            rgba[i * 4 + 2] = image[i * channels + 2];
+            rgba[i * 4 + 3] = channels == 4 ? image[i * channels + 3] : (byte)255;
+        }
+        return (width, height, rgba);
+    }
+
+    private static int Paeth(int a, int b, int c)
+    {
+        int p = a + b - c, pa = Math.Abs(p - a), pb = Math.Abs(p - b), pc = Math.Abs(p - c);
+        return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+    }
+
     // Renders the design so that its 256x256 grid spans designSize pixels in the middle of a size x size
     // image, averaging 4x4 samples per pixel for smooth edges
     private static Color[][] RenderIcon(int size, float designSize, bool rounded)
@@ -54,7 +171,7 @@ internal static partial class IconGenerator
                 for (int sy = 0; sy < samples; sy++)
                     for (int sx = 0; sx < samples; sx++)
                     {
-                        Color p = Sample((x + (sx + 0.5f) / samples - offset) * unit, (y + (sy + 0.5f) / samples - offset) * unit, rounded);
+                        Color p = Sample((x + (sx + 0.5f) / samples - offset) * unit, (y + (sy + 0.5f) / samples - offset) * unit, rounded, playerShip: true);
                         float alpha = p.A / 255f;
                         r += p.R * alpha; g += p.G * alpha; b += p.B * alpha; a += alpha;
                     }

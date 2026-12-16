@@ -23,8 +23,45 @@ public sealed class MainActivity : AndroidGameActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        // Draw beside the camera cutout too, so the whole width of the screen is used
+        if (OperatingSystem.IsAndroidVersionAtLeast(28) && Window?.Attributes is { } attributes)
+        {
+            attributes.LayoutInDisplayCutoutMode = LayoutInDisplayCutoutMode.ShortEdges;
+            Window.Attributes = attributes;
+        }
         game = new AisGame();
         SetContentView((View)game.Services.GetService(typeof(View))!);
+        HideSystemBars();
         game.Run();
+    }
+
+    // Android shows the bars again after a dialog, a notification pull-down or switching apps
+    public override void OnWindowFocusChanged(bool hasFocus)
+    {
+        base.OnWindowFocusChanged(hasFocus);
+        if (hasFocus) HideSystemBars();
+    }
+
+    // Immersive full screen: the status and navigation bars stay hidden until swiped in from an edge
+    private void HideSystemBars()
+    {
+        if (Window == null) return;
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            // Android 15 and newer always draw edge to edge; older versions must be asked to
+            if (!OperatingSystem.IsAndroidVersionAtLeast(35)) Window.SetDecorFitsSystemWindows(false);
+            if (Window.InsetsController is { } controller)
+            {
+                controller.Hide(WindowInsets.Type.SystemBars());
+                controller.SystemBarsBehavior = (int)WindowInsetsControllerBehavior.ShowTransientBarsBySwipe;
+            }
+        }
+        else
+        {
+#pragma warning disable CA1422 // The replacement above needs Android 11; this path serves older versions
+            Window.DecorView.SystemUiFlags = SystemUiFlags.ImmersiveSticky | SystemUiFlags.Fullscreen |
+                SystemUiFlags.HideNavigation | SystemUiFlags.LayoutStable | SystemUiFlags.LayoutFullscreen | SystemUiFlags.LayoutHideNavigation;
+#pragma warning restore CA1422
+        }
     }
 }

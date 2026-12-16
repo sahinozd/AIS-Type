@@ -118,6 +118,34 @@ internal sealed partial class AisGame : Game
         art.Text("ESCORTING THE RESOURCE TO THE CLOUD", 480, 465, 2, White, true);
     }
 
+#if ANDROID
+    protected override void Initialize()
+    {
+        base.Initialize();
+        FitBackBufferToScreen();
+    }
+
+    // The back buffer must match the game's view exactly: phones are often 20:9 or wider, and MonoGame's
+    // own window bounds can report a 16:9 size, which leaves part of the screen unused. The view can
+    // change size after start-up (system bars hiding, rotation), so this is checked every frame.
+    private void FitBackBufferToScreen()
+    {
+        var view = (Android.Views.View?)Services.GetService(typeof(Android.Views.View));
+        int width = view?.Width ?? 0, height = view?.Height ?? 0;
+        if (width <= 0 || height <= 0) return;
+        PresentationParameters current = GraphicsDevice.PresentationParameters;
+        if (current.BackBufferWidth == width && current.BackBufferHeight == height) return;
+        graphics.PreferredBackBufferWidth = width;
+        graphics.PreferredBackBufferHeight = height;
+        graphics.ApplyChanges();
+        // Touches must be reported in back buffer pixels, the space the scene is placed in for drawing,
+        // or the buttons would react somewhere other than where they are drawn
+        Microsoft.Xna.Framework.Input.Touch.TouchPanel.DisplayWidth = width;
+        Microsoft.Xna.Framework.Input.Touch.TouchPanel.DisplayHeight = height;
+        Console.WriteLine($"AIS-Type view {width}x{height}, back buffer {GraphicsDevice.PresentationParameters.BackBufferWidth}x{GraphicsDevice.PresentationParameters.BackBufferHeight}");
+    }
+#endif
+
     protected override void LoadContent()
     {
         batch = new SpriteBatch(GraphicsDevice);
@@ -242,6 +270,9 @@ internal sealed partial class AisGame : Game
 
     protected override void Update(GameTime gameTime)
     {
+#if ANDROID
+        FitBackBufferToScreen();
+#endif
         float dt = Math.Min((float)gameTime.ElapsedGameTime.TotalSeconds, 0.05f);
         clock += dt;
         screenTime += dt;
@@ -485,7 +516,12 @@ internal sealed partial class AisGame : Game
         BuildBloom();
 
         GraphicsDevice.SetRenderTarget(null);
+#if ANDROID
+        // On screens wider than 16:9 the side bars take the game's background colour instead of black
+        GraphicsDevice.Clear(Ink);
+#else
         GraphicsDevice.Clear(Color.Black);
+#endif
         int width = GraphicsDevice.PresentationParameters.BackBufferWidth;
         int height = GraphicsDevice.PresentationParameters.BackBufferHeight;
         float scale = Math.Min(width / (float)Simulation.Width, height / (float)Simulation.Height);
