@@ -378,8 +378,16 @@ internal sealed partial class AisGame : Game
                     ContinueSavedGame(save);
                 }
 #if ANDROID
-                // Back on the title screen leaves the game, as Android players expect
-                else if (Pressed(keys, Keys.Escape)) Exit();
+                // Back on the title screen leaves the game, as Android players expect.
+                // Exit() would shut the game down from its own loop thread, which can
+                // deadlock with the activity's shutdown and freeze the app (an ANR dialog).
+                // Instead the UI thread sends the app to the background, which is what
+                // Android 12 and later do on their own when Back reaches a launcher activity.
+                else if (Pressed(keys, Keys.Escape))
+                {
+                    var activity = Activity;
+                    activity?.RunOnUiThread(() => activity.MoveTaskToBack(true));
+                }
 #endif
                 break;
             case Screen.Intro:
