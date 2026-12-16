@@ -8,6 +8,7 @@ namespace AisType;
 // keys the game already understands, so every screen keeps a single set of rules:
 //   - in flight, a thumb anywhere on the left side becomes a floating stick and the guns fire on their own
 //   - the CHARGE button holds the charge key, POD launches the front pod, the pause button pauses
+//   - the title screen has NEW GAME and CONTINUE buttons, and a tap elsewhere there does nothing
 //   - on every other screen a tap stands for Enter, and Back stands for Esc
 internal sealed partial class AisGame
 {
@@ -24,7 +25,12 @@ internal sealed partial class AisGame
     private const float StickDeadZone = 0.12f;
     // The "return to title" line on the game over panel, which a tap there selects instead of retrying
     private static readonly Rectangle TitleChoice = new(290, 320, 380, 32);
-    private static readonly Rectangle ContinueChoice = new(150, 420, 660, 30);
+    // The title screen's buttons. Only a tap on one of them does something, so a stray tap never
+    // starts a new game in place of the saved one. Without a saved game, NEW GAME sits in the middle.
+    private static readonly Rectangle NewGameButton = new(175, 384, 290, 44);
+    private static readonly Rectangle ContinueButton = new(495, 384, 290, 44);
+    private static readonly Rectangle OnlyNewGameButton = new(335, 384, 290, 44);
+    private Rectangle NewGameArea => savedGame != null ? NewGameButton : OnlyNewGameButton;
 
     // True while the player is using touch; on Windows a key press switches back to keyboard prompts
     private bool touchMode;
@@ -68,7 +74,7 @@ internal sealed partial class AisGame
             bool began = touch.State == TouchLocationState.Pressed;
             if (screen != Screen.Playing)
             {
-                if (began) keys.Add(TapKey(point));
+                if (began && TapKey(point) is { } key) keys.Add(key);
                 continue;
             }
             if (touch.Id == stickId)
@@ -114,14 +120,41 @@ internal sealed partial class AisGame
         (screenPoint.X - presentArea.X) * Simulation.Width / Math.Max(1, presentArea.Width),
         (screenPoint.Y - presentArea.Y) * Simulation.Height / Math.Max(1, presentArea.Height));
 
-    // What a tap means outside of flight
-    private Keys TapKey(Vector2 point) => screen switch
+    // What a tap means outside of flight, or null when it means nothing
+    private Keys? TapKey(Vector2 point) => screen switch
     {
-        Screen.Title when savedGame != null && ContinueChoice.Contains(point) => Keys.C,
+        Screen.Title when savedGame != null && Grown(ContinueButton).Contains(point) => Keys.C,
+        Screen.Title when Grown(NewGameArea).Contains(point) => Keys.Enter,
+        Screen.Title => null,
         Screen.Paused => Keys.P,
         Screen.GameOver when TitleChoice.Contains(point) => Keys.Escape,
         _ => Keys.Enter
     };
+
+    // A touch target a little larger than the button drawn for it, which is easier to hit with a thumb
+    private static Rectangle Grown(Rectangle area)
+    {
+        area.Inflate(8, 8);
+        return area;
+    }
+
+    private void DrawTitleButtons()
+    {
+        DrawButton(NewGameArea, "NEW GAME", primary: savedGame == null);
+        if (savedGame is { } save)
+        {
+            DrawButton(ContinueButton, $"CONTINUE MISSION {save.Level + 1}", primary: true);
+            art.Text($"SCORE {save.Loadout.Score:000000}", ContinueButton.Center.X, ContinueButton.Bottom + 6, 1, Muted, true);
+        }
+    }
+
+    // The button the player most likely wants is drawn in gold
+    private void DrawButton(Rectangle area, string label, bool primary)
+    {
+        art.Box(area.X, area.Y, area.Width, area.Height, Ink * 0.8f);
+        art.Frame(area.X, area.Y, area.Width, area.Height, primary ? Gold : Muted * 0.7f, 2);
+        art.Text(label, area.Center.X, area.Y + 15, 2, primary ? Gold : White, true);
+    }
 
     // Keyboard text on Windows, touch text once the player is using touch
     private string Hint(string keyboard, string touch) => touchMode ? touch : keyboard;

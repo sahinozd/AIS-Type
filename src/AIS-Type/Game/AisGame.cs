@@ -1078,9 +1078,13 @@ internal sealed partial class AisGame : Game
         art.SideDrone(new Vector2(205, 355), clock, simulation.Level.Accent);
         art.Text("THE CLOUD IS UNDER ATTACK.", 365, 295, 2, White);
         art.Text("YOUR MIGRATION STARTS HERE.", 365, 320, 2, Muted);
-        if ((int)(clock * 2) % 2 == 0) art.Text(Hint("PRESS ENTER FOR NEW GAME", "TAP FOR NEW GAME"), 480, 403, 2, Gold, true);
-        if (savedGame is { } save)
-            art.Text(Hint("C  ", "TAP HERE TO ") + $"CONTINUE MISSION {save.Level + 1} - SCORE {save.Loadout.Score:000000}", 480, 432, 2, White, true);
+        if (touchMode) DrawTitleButtons();
+        else
+        {
+            if ((int)(clock * 2) % 2 == 0) art.Text("PRESS ENTER FOR NEW GAME", 480, 403, 2, Gold, true);
+            if (savedGame is { } save)
+                art.Text($"C  CONTINUE MISSION {save.Level + 1} - SCORE {save.Loadout.Score:000000}", 480, 432, 2, White, true);
+        }
         art.Text(Hint("ARROWS / WASD MOVE    SPACE / J FIRE", "LEFT THUMB STEERS    GUNS FIRE ON THEIR OWN"), 480, 463, 2, White, true);
         art.Text(Hint("K / SHIFT CHARGE    F FRONT POD    P PAUSE    F11 FULLSCREEN    M MUTE",
             "HOLD CHARGE AND RELEASE    POD LAUNCHES THE FRONT POD    II PAUSES"), 480, 487, 1, Muted, true);

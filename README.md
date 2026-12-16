@@ -62,7 +62,7 @@ On a touch screen:
 - Put a thumb anywhere on the left side of the screen and slide it to steer; your guns fire on their own
 - Hold CHARGE (bottom right) to charge, then release it for the charged shot
 - POD launches the front pod; the pause button sits just below the score bar
-- Tap to start, continue and skip scenes
+- On the title screen, tap NEW GAME or CONTINUE; elsewhere, tap to skip scenes
 - Back during a mission returns to the title screen, where Continue picks the run up at the start of that mission (from the second mission on); on the title screen Back closes the game
 
 Fly through ten missions, rescue the captured Azure integration resources from their bosses and finally destroy Open Terrormetry. Pickups upgrade your guns, drones, front pod, hull and shield, and a retry keeps the weapons you had.
