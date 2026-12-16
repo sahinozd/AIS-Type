@@ -171,7 +171,7 @@ internal static partial class IconGenerator
                 for (int sy = 0; sy < samples; sy++)
                     for (int sx = 0; sx < samples; sx++)
                     {
-                        Color p = Sample((x + (sx + 0.5f) / samples - offset) * unit, (y + (sy + 0.5f) / samples - offset) * unit, rounded, playerShip: true);
+                        Color p = Sample((x + (sx + 0.5f) / samples - offset) * unit, (y + (sy + 0.5f) / samples - offset) * unit, rounded);
                         float alpha = p.A / 255f;
                         r += p.R * alpha; g += p.G * alpha; b += p.B * alpha; a += alpha;
                     }
