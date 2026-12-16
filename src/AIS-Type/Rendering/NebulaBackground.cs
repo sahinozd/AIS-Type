@@ -13,23 +13,35 @@ internal sealed class NebulaBackground : IDisposable
 
     public NebulaBackground(GraphicsDevice device)
     {
-        skies = new Texture2D[Levels.All.Length];
+        // Painting every sky and world takes seconds on one phone core, long enough for
+        // Android to report the app as not responding, so the pixels are made side by side.
+        // Only the upload to the graphics device has to happen on this thread.
+        int count = Levels.All.Length;
+        var skyPixels = new Color[count][];
+        var worldPixels = new Color[count][];
+        Parallel.For(0, count * 2, job =>
+        {
+            int level = job % count;
+            if (job < count) skyPixels[level] = CreateSky(Levels.All[level], level);
+            else worldPixels[level] = CreateWorld(Levels.All[level], level);
+        });
+
+        skies = new Texture2D[count];
         for (int level = 0; level < skies.Length; level++)
         {
-            Color[] pixels = CreateSky(Levels.All[level], level);
             skies[level] = new Texture2D(device, Width, Height);
-            skies[level].SetData(pixels);
+            skies[level].SetData(skyPixels[level]);
         }
         nebulae = new Texture2D[4];
         for (int i = 0; i < nebulae.Length; i++)
         {
             nebulae[i] = ContentFiles.LoadTexture(device, "Backgrounds", $"background-nebula-{i + 1:00}.png");
         }
-        worlds = new Texture2D[Levels.All.Length];
+        worlds = new Texture2D[count];
         for (int level = 0; level < worlds.Length; level++)
         {
             worlds[level] = new Texture2D(device, 320, 320, false, SurfaceFormat.Color);
-            worlds[level].SetData(CreateWorld(Levels.All[level], level));
+            worlds[level].SetData(worldPixels[level]);
         }
     }
 
