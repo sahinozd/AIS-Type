@@ -23,9 +23,7 @@ internal sealed class NebulaBackground : IDisposable
         nebulae = new Texture2D[4];
         for (int i = 0; i < nebulae.Length; i++)
         {
-            string path = Path.Combine(AppContext.BaseDirectory, "Content", "Backgrounds", $"background-nebula-{i + 1:00}.png");
-            using FileStream stream = File.OpenRead(path);
-            nebulae[i] = Texture2D.FromStream(device, stream);
+            nebulae[i] = ContentFiles.LoadTexture(device, "Backgrounds", $"background-nebula-{i + 1:00}.png");
         }
         worlds = new Texture2D[Levels.All.Length];
         for (int level = 0; level < worlds.Length; level++)

@@ -9,7 +9,7 @@ internal sealed partial class PixelArt : IDisposable
     private readonly Texture2D pixel;
     private readonly Texture2D playerSprite;
     private readonly Dictionary<int, Texture2D> enemySprites = [];
-    private static readonly Dictionary<char, string> Font = new()
+    internal static readonly Dictionary<char, string> Font = new()
     {
         ['A']="01110/10001/10001/11111/10001/10001/10001", ['B']="11110/10001/10001/11110/10001/10001/11110",
         ['C']="01111/10000/10000/10000/10000/10000/01111", ['D']="11110/10001/10001/10001/10001/10001/11110",
@@ -52,9 +52,7 @@ internal sealed partial class PixelArt : IDisposable
 
     private static Texture2D LoadShip(GraphicsDevice device, string name, bool illuminate = false)
     {
-        string path = Path.Combine(AppContext.BaseDirectory, "Content", "Ships", name);
-        using FileStream stream = File.OpenRead(path);
-        Texture2D texture = Texture2D.FromStream(device, stream);
+        Texture2D texture = ContentFiles.LoadTexture(device, "Ships", name);
         if (illuminate)
         {
             var pixels = new Color[texture.Width * texture.Height];

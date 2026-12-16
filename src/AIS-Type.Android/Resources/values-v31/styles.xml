@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Android 12+ always shows its own splash screen: the icon on the game's background colour.
+       The window behind it stays plain, so the logo is not shown a second time. -->
+  <style name="AisTheme.Splash" parent="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+    <item name="android:windowBackground">@color/splash_background</item>
+    <item name="android:windowNoTitle">true</item>
+    <item name="android:windowFullscreen">true</item>
+    <item name="android:windowSplashScreenBackground">@color/splash_background</item>
+    <item name="android:windowSplashScreenAnimatedIcon">@mipmap/icon_foreground</item>
+  </style>
+</resources>

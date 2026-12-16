@@ -25,8 +25,7 @@ internal sealed class TerrorSprite : IDisposable
 
     internal static Texture2D Load(GraphicsDevice device, string file, string folder = "Bosses")
     {
-        using FileStream stream = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Content", folder, file));
-        Texture2D texture = Texture2D.FromStream(device, stream);
+        Texture2D texture = ContentFiles.LoadTexture(device, folder, file);
         var pixels = new Color[texture.Width * texture.Height];
         texture.GetData(pixels);
         for (int p = 0; p < pixels.Length; p++)
