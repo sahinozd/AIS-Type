@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- The game's ink colour, so the launch screen fades seamlessly into the first frame -->
+  <color name="splash_background">#080F21</color>
+  <!-- The top of the icon's night sky -->
+  <color name="icon_background">#0A122A</color>
+</resources>

@@ -15,6 +15,13 @@ internal static class Program
             IconGenerator.Run(Directory.GetCurrentDirectory());
             return;
         }
+        if (args.Contains("--make-android-assets"))
+        {
+            // Optional folder after the flag, otherwise the Android project's Resources folder seen from the repository root
+            string? target = args.SkipWhile(a => a != "--make-android-assets").Skip(1).FirstOrDefault();
+            IconGenerator.RunAndroid(Path.GetFullPath(target ?? Path.Combine("src", "AIS-Type.Android", "Resources")));
+            return;
+        }
 
         using var game = new AisGame(args.Contains("--smoke-test"), args.Contains("--ending"), args.Contains("--finale"), args.Contains("--bosses"));
         game.Run();

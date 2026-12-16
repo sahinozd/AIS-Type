@@ -60,9 +60,18 @@ internal sealed partial class AisGame : Game
         };
         IsFixedTimeStep = true;
         TargetElapsedTime = TimeSpan.FromSeconds(1d / 60);
+#if ANDROID
+        // Phones and tablets play full screen in landscape, with touch controls from the start
+        graphics.IsFullScreen = true;
+        graphics.SupportedOrientations = DisplayOrientation.LandscapeLeft | DisplayOrientation.LandscapeRight;
+        touchMode = true;
+        // Switching apps or locking the screen pauses a running mission
+        Deactivated += (_, _) => { if (screen == Screen.Playing) ChangeScreen(Screen.Paused); };
+#else
         Window.AllowUserResizing = true;
         Window.Title = "AIS-Type: Cloud Rescue";
         IsMouseVisible = true;
+#endif
     }
 
     private void DrawRescueFlight(Level level, float time)
@@ -237,7 +246,7 @@ internal sealed partial class AisGame : Game
         clock += dt;
         screenTime += dt;
         UpdateShake(dt);
-        KeyboardState keys = Keyboard.GetState();
+        KeyboardState keys = ReadInput();
         if (previewBosses) ShowcaseBosses();
         if (smokeTest)
         {
@@ -337,6 +346,10 @@ internal sealed partial class AisGame : Game
                     if (!muted) audio?.Menu();
                     ContinueSavedGame(save);
                 }
+#if ANDROID
+                // Back on the title screen leaves the game, as Android players expect
+                else if (Pressed(keys, Keys.Escape)) Exit();
+#endif
                 break;
             case Screen.Intro:
                 if (screenTime >= 12 || (screenTime > 1 && (Pressed(keys, Keys.Enter) || Pressed(keys, Keys.Space))))
@@ -358,6 +371,7 @@ internal sealed partial class AisGame : Game
                 Vector2 movement = new(
                     (keys.IsKeyDown(Keys.Right) || keys.IsKeyDown(Keys.D) ? 1 : 0) - (keys.IsKeyDown(Keys.Left) || keys.IsKeyDown(Keys.A) ? 1 : 0),
                     (keys.IsKeyDown(Keys.Down) || keys.IsKeyDown(Keys.S) ? 1 : 0) - (keys.IsKeyDown(Keys.Up) || keys.IsKeyDown(Keys.W) ? 1 : 0));
+                movement += touchMovement;
                 // Charge with K, or with Left Shift or C so the left hand can charge while the right steers
                 bool charging = keys.IsKeyDown(Keys.K) || keys.IsKeyDown(Keys.LeftShift) || keys.IsKeyDown(Keys.C);
                 // The charge key also fires every gun: holding fire, charge and a direction at once is three keys,
@@ -466,6 +480,7 @@ internal sealed partial class AisGame : Game
             case Screen.GameOver: DrawPlay(); DrawGameOver(); break;
             case Screen.Ending: DrawEnding(); break;
         }
+        DrawTouchControls();
         batch.End();
         BuildBloom();
 
@@ -475,6 +490,7 @@ internal sealed partial class AisGame : Game
         int height = GraphicsDevice.PresentationParameters.BackBufferHeight;
         float scale = Math.Min(width / (float)Simulation.Width, height / (float)Simulation.Height);
         var destination = new Rectangle((int)((width - Simulation.Width * scale) / 2), (int)((height - Simulation.Height * scale) / 2), (int)(Simulation.Width * scale), (int)(Simulation.Height * scale));
+        presentArea = destination;
         PresentCanvas(destination);
         base.Draw(gameTime);
     }
@@ -932,11 +948,12 @@ internal sealed partial class AisGame : Game
         art.SideDrone(new Vector2(205, 355), clock, simulation.Level.Accent);
         art.Text("THE CLOUD IS UNDER ATTACK.", 365, 295, 2, White);
         art.Text("YOUR MIGRATION STARTS HERE.", 365, 320, 2, Muted);
-        if ((int)(clock * 2) % 2 == 0) art.Text("PRESS ENTER FOR NEW GAME", 480, 403, 2, Gold, true);
+        if ((int)(clock * 2) % 2 == 0) art.Text(Hint("PRESS ENTER FOR NEW GAME", "TAP FOR NEW GAME"), 480, 403, 2, Gold, true);
         if (savedGame is { } save)
-            art.Text($"C  CONTINUE MISSION {save.Level + 1} - SCORE {save.Loadout.Score:000000}", 480, 432, 2, White, true);
-        art.Text("ARROWS / WASD MOVE    SPACE / J FIRE", 480, 463, 2, White, true);
-        art.Text("K / SHIFT CHARGE    F FRONT POD    P PAUSE    F11 FULLSCREEN    M MUTE", 480, 487, 1, Muted, true);
+            art.Text(Hint("C  ", "TAP HERE TO ") + $"CONTINUE MISSION {save.Level + 1} - SCORE {save.Loadout.Score:000000}", 480, 432, 2, White, true);
+        art.Text(Hint("ARROWS / WASD MOVE    SPACE / J FIRE", "LEFT THUMB STEERS    GUNS FIRE ON THEIR OWN"), 480, 463, 2, White, true);
+        art.Text(Hint("K / SHIFT CHARGE    F FRONT POD    P PAUSE    F11 FULLSCREEN    M MUTE",
+            "HOLD CHARGE AND RELEASE    POD LAUNCHES THE FRONT POD    II PAUSES"), 480, 487, 1, Muted, true);
         art.Text("SHIP ART: RSL LABS / SKORPIO / WUBITOG - CC BY SA 3.0", 480, 512, 1, Muted * 0.75f, true);
         if (audioUnavailable) art.Text("AUDIO UNAVAILABLE", 480, 445, 1, Gold, true);
     }
@@ -1007,7 +1024,7 @@ internal sealed partial class AisGame : Game
             art.Text("THE CLOUD", 746, 361, 2, White, true);
             IntroCaption("ONE INTEGRATION DEVELOPER TAKES FLIGHT.", "RESCUE THE SERVICES. BUILD THE PLATFORM.");
         }
-        art.Text("ENTER / SPACE TO SKIP", 480, 515, 1, Muted, true);
+        art.Text(Hint("ENTER / SPACE TO SKIP", "TAP TO SKIP"), 480, 515, 1, Muted, true);
     }
 
     private void IntroCaption(string first, string second)
@@ -1036,7 +1053,7 @@ internal sealed partial class AisGame : Game
         if (levelIndex == Levels.All.Length - 1)
             art.Text("WARNING: THE NEXUS DRAINS ALL EQUIPMENT ON ENTRY", 155, 390, 1,
                 new Color(255, 130, 115) * (0.7f + 0.3f * MathF.Sin(clock * 4)));
-        art.Text("ENTER / SPACE TO LAUNCH", 480, 418, 2, White, true);
+        art.Text(Hint("ENTER / SPACE TO LAUNCH", "TAP TO LAUNCH"), 480, 418, 2, White, true);
     }
 
     private void DrawPlay()
@@ -1305,8 +1322,14 @@ internal sealed partial class AisGame : Game
         art.Box(0, 0, 960, 540, Color.Black * 0.6f);
         Panel(250, 95, 460, 350, simulation.Level.Accent);
         art.Text("PAUSED", 480, 128, 4, White, true);
-        art.Text("P / ESC TO RESUME", 480, 192, 2, Gold, true);
-        string[,] controls =
+        art.Text(Hint("P / ESC TO RESUME", "TAP TO RESUME"), 480, 192, 2, Gold, true);
+        string[,] controls = touchMode ? new[,]
+        {
+            { "LEFT THUMB", "MOVE" },
+            { "AUTOMATIC", "FIRE ALL GUNS" },
+            { "CHARGE", "HOLD, RELEASE TO FIRE" },
+            { "POD", "LAUNCH FRONT POD" }
+        } : new[,]
         {
             { "ARROWS / WASD", "MOVE" },
             { "SPACE / J", "FIRE ALL GUNS" },
@@ -1329,8 +1352,9 @@ internal sealed partial class AisGame : Game
         Panel(230, 150, 500, 240, new Color(255, 110, 125));
         art.Text("SHIP LOST", 480, 187, 4, White, true);
         art.Text("THE MIGRATION IS NOT OVER", 480, 250, 2, Muted, true);
-        art.Text("ENTER / R TO RETRY WITH YOUR WEAPONS", 480, 300, 2, Gold, true);
-        art.Text("ESC TO RETURN TO TITLE", 480, 333, 2, Muted, true);
+        art.Text(Hint("ENTER / R TO RETRY WITH YOUR WEAPONS", "TAP TO RETRY WITH YOUR WEAPONS"), 480, 300, 2, Gold, true);
+        if (touchMode) art.Frame(TitleChoice.X, TitleChoice.Y, TitleChoice.Width, TitleChoice.Height, Muted * 0.6f, 1);
+        art.Text(Hint("ESC TO RETURN TO TITLE", "TAP HERE FOR THE TITLE"), 480, 333, 2, Muted, true);
     }
 
     private void DrawTargetLock(Vector2 center, float radius, Color color)
@@ -1420,7 +1444,7 @@ internal sealed partial class AisGame : Game
         }
         if (t > 4.2f) art.Text("ALL SPANS DROPPED. ALL METRICS LOST. ALL LOGS PURGED.", 480, 396, 2, White, true);
         if (t > 5.3f) art.Text("NOBODY IS WATCHING YOUR PLATFORM ANYMORE.", 480, 430, 2, Gold, true);
-        if (t > 4.5f) art.Text("ENTER TO CONTINUE", 480, 512, 1, Muted, true);
+        if (t > 4.5f) art.Text(Hint("ENTER TO CONTINUE", "TAP TO CONTINUE"), 480, 512, 1, Muted, true);
     }
 
     private void DrawDeployment()
@@ -1500,7 +1524,7 @@ internal sealed partial class AisGame : Game
         }
         if (activated) art.Text(l.Role, 480, 468, 2, l.Accent, true);
         else art.Text("TRANSFERRING RESOURCE TO CLOUD", 480, 468, 2, Muted, true);
-        if (screenTime > 10.5f) art.Text("ENTER TO CONTINUE", 480, 505, 1, Muted, true);
+        if (screenTime > 10.5f) art.Text(Hint("ENTER TO CONTINUE", "TAP TO CONTINUE"), 480, 505, 1, Muted, true);
     }
 
     internal static int DeploymentResourceCount(int mission, float time) => mission + (time >= 10 ? 1 : 0);
@@ -1560,7 +1584,7 @@ internal sealed partial class AisGame : Game
         else if (screenTime < 36) DrawEndingInvocation(screenTime - 26);
         else DrawEndingCredits();
         if (screenTime > 1.5f)
-            art.Text("ENTER FOR NEXT SCENE    ESC TO SKIP", 480, 522, 1, Muted * 0.8f, true);
+            art.Text(Hint("ENTER FOR NEXT SCENE    ESC TO SKIP", "TAP FOR NEXT SCENE    BACK TO SKIP"), 480, 522, 1, Muted * 0.8f, true);
     }
 
     private void DrawEndingTrophy()
@@ -1765,6 +1789,6 @@ internal sealed partial class AisGame : Game
         art.Text("THE MIGRATION IS COMPLETE. 200 OK.", 480, 255, 2, Muted, true);
         art.Text($"FINAL SCORE {simulation.Score:000000}", 480, 316, 2, Gold, true);
         art.Text("THANKS FOR PLAYING", 480, 376, 2, White, true);
-        art.Text("ENTER TO RETURN TO TITLE", 480, 418, 1, Muted, true);
+        art.Text(Hint("ENTER TO RETURN TO TITLE", "TAP TO RETURN TO TITLE"), 480, 418, 1, Muted, true);
     }
 }

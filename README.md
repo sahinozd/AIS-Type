@@ -32,6 +32,16 @@ You can also open `AIS-Type.slnx` in Visual Studio or VS Code.
 
 The first build restores MonoGame from NuGet. The game opens in a resizable window. F11 toggles fullscreen.
 
+### Android
+
+The same game also builds for Android phones and tablets (Android 6.0 or newer). It runs full screen in landscape with touch controls. Install the .NET Android workload once with `dotnet workload install android`, then build the APK:
+
+```powershell
+dotnet build .\src\AIS-Type.Android -c Release
+```
+
+The signed APK is written to `src\AIS-Type.Android\bin\Release\net10.0-android\com.sahinozd.aistype-Signed.apk`. To install it on a phone with USB debugging enabled, run `adb install -r` with that path. You can also deploy straight to a connected phone or an emulator with `dotnet build .\src\AIS-Type.Android -t:Run`.
+
 ## Controls
 
 - Arrow keys or WASD: move
@@ -42,6 +52,13 @@ The first build restores MonoGame from NuGet. The game opens in a resizable wind
 - P or Escape: pause and resume
 - R or Enter: retry the current mission after defeat, keeping the weapons you had
 - F11: toggle fullscreen; M: mute or unmute music and sound effects
+
+On a touch screen:
+
+- Put a thumb anywhere on the left side of the screen and slide it to steer; your guns fire on their own
+- Hold CHARGE (bottom right) to charge, then release it for the charged shot
+- POD launches the front pod; the pause button sits just below the score bar
+- Tap to start, continue and skip scenes; Back works like Escape, and on the title screen it closes the game
 
 Fly through ten missions, rescue the captured Azure integration resources from their bosses and finally destroy Open Terrormetry. Pickups upgrade your guns, drones, front pod, hull and shield, and a retry keeps the weapons you had.
 
@@ -55,13 +72,14 @@ Fly through ten missions, rescue the captured Azure integration resources from t
 
 ```text
 AIS-Type.slnx            solution
-src/AIS-Type/            the game project
-  Game/                  entry point, game loop, screens, levels and save game
+src/AIS-Type/            the game project (Windows)
+  Game/                  entry point, game loop, screens, touch controls, levels and save game
   Simulation/            fixed-step gameplay: ship, enemies, terrain, bosses
   Rendering/             pixel-art drawing, post-processing, sprites and icons
   Audio/                 synthesized music and sound effects
   Testing/               the --self-test checks
   Content/               sprites, backgrounds and Azure icons
+src/AIS-Type.Android/    Android app: compiles the same game sources and packages Content/ as assets
 docs/                    gameplay, look and sound, and theme documentation
 .github/                 CI and release workflow, issue and PR templates
 ```
@@ -78,6 +96,8 @@ dotnet run --project .\src\AIS-Type -- --smoke-test
 ```
 
 The self-test exercises the simulation without opening a window. The smoke test opens a window, renders several screens, and exits automatically. To jump straight to the final boss, Open Terrormetry, run `dotnet run --project .\src\AIS-Type -- --finale`. To watch the finale's destruction scene and the closing movie without playing, use `--ending` instead. To watch every boss fight in turn, about twelve seconds each with your hull kept full, use `--bosses`. None of these options touch your saved progress.
+
+The Android launcher icons and launch screen are drawn from the same design as the Windows icon. After changing the icon design, regenerate them from the repository root with `dotnet run --project .\src\AIS-Type -- --make-android-assets`.
 
 ---
 

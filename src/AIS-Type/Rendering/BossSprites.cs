@@ -27,9 +27,7 @@ internal sealed class BossSprites : IDisposable
         plating = new Rectangle[Files.Length];
         for (int i = 0; i < Files.Length; i++)
         {
-            string path = Path.Combine(AppContext.BaseDirectory, "Content", "Bosses", Files[i]);
-            using FileStream stream = File.OpenRead(path);
-            Texture2D texture = Texture2D.FromStream(device, stream);
+            Texture2D texture = ContentFiles.LoadTexture(device, "Bosses", Files[i]);
             // Premultiply so glows and flashes can be layered additively without fringes
             var pixels = new Color[texture.Width * texture.Height];
             texture.GetData(pixels);

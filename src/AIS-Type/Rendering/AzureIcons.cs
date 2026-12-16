@@ -28,10 +28,8 @@ internal sealed class AzureIcons : IDisposable
         for (int i = 0; i < Files.Length; i++)
         {
             if (Files[i] == null) continue;
-            string path = Path.Combine(AppContext.BaseDirectory, "Content", "Azure", Files[i]!);
-            if (!File.Exists(path)) continue;
-            using FileStream stream = File.OpenRead(path);
-            using Texture2D source = Texture2D.FromStream(device, stream);
+            using Texture2D? source = ContentFiles.TryLoadTexture(device, "Azure", Files[i]!);
+            if (source == null) continue;
             textures[i] = Prepare(device, source);
         }
     }

@@ -3,7 +3,7 @@ using Microsoft.Xna.Framework;
 namespace AisType;
 
 // One-shot generator for Icon.ico and Icon.bmp, invoked with --make-icon during development
-internal static class IconGenerator
+internal static partial class IconGenerator
 {
     private const int Size = 256;
 
@@ -26,16 +26,23 @@ internal static class IconGenerator
         }
     }
 
-    private static Color Pixel(int px, int py)
-    {
-        float x = px + 0.5f, y = py + 0.5f;
-        const float corner = 42;
-        float qx = Math.Max(MathF.Abs(x - 128) - (128 - corner), 0);
-        float qy = Math.Max(MathF.Abs(y - 128) - (128 - corner), 0);
-        float dist = MathF.Sqrt(qx * qx + qy * qy);
-        if (dist > corner) return Color.Transparent;
+    private static Color Pixel(int px, int py) => Sample(px + 0.5f, py + 0.5f, rounded: true);
 
-        float t = y / Size;
+    // The icon design on a 256x256 grid. Any point can be sampled, so the art can be rendered at
+    // any size; without the rounded corners the sky continues past the edges for full-bleed layers.
+    private static Color Sample(float x, float y, bool rounded)
+    {
+        int px = (int)MathF.Floor(x), py = (int)MathF.Floor(y);
+        if (rounded)
+        {
+            const float corner = 42;
+            float qx = Math.Max(MathF.Abs(x - 128) - (128 - corner), 0);
+            float qy = Math.Max(MathF.Abs(y - 128) - (128 - corner), 0);
+            float dist = MathF.Sqrt(qx * qx + qy * qy);
+            if (dist > corner) return Color.Transparent;
+        }
+
+        float t = Math.Clamp(y / Size, 0, 1);
         var rgb = new Vector3(MathHelper.Lerp(10, 24, t), MathHelper.Lerp(18, 44, t), MathHelper.Lerp(42, 86, t));
         if (Hash01(px, py) > 0.993f)
         {
