@@ -1457,7 +1457,7 @@ internal sealed partial class AisGame : Game
         {
             { "LEFT THUMB", "MOVE" },
             { "AUTOMATIC", "FIRE ALL GUNS" },
-            { "CHARGE", "HOLD, RELEASE TO FIRE" },
+            { "CHARGE", "HOLD AND RELEASE" },
             { "POD", "LAUNCH FRONT POD" }
         } : new[,]
         {
