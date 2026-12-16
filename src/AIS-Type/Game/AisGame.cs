@@ -152,18 +152,42 @@ internal sealed partial class AisGame : Game
         // Render internally at 2x with linear filtering for smooth, less pixelated output
         canvas = new RenderTarget2D(GraphicsDevice, Simulation.Width * 2, Simulation.Height * 2, false, SurfaceFormat.Color, DepthFormat.None);
         art = new PixelArt(GraphicsDevice, batch);
-        backgrounds = new NebulaBackground(GraphicsDevice);
-        bosses = new BossSprites(GraphicsDevice);
-        terror = new TerrorSprite(GraphicsDevice);
-        pinky = TerrorSprite.Load(GraphicsDevice, "cutscene-pinky.png", "Cutscenes");
-        azureIcons = new AzureIcons(GraphicsDevice);
-        LoadPostProcessing();
+        loading.Enqueue(() => backgrounds = new NebulaBackground(GraphicsDevice));
+        loading.Enqueue(() => bosses = new BossSprites(GraphicsDevice));
+        loading.Enqueue(() =>
+        {
+            terror = new TerrorSprite(GraphicsDevice);
+            pinky = TerrorSprite.Load(GraphicsDevice, "cutscene-pinky.png", "Cutscenes");
+        });
+        loading.Enqueue(() => azureIcons = new AzureIcons(GraphicsDevice));
+        loading.Enqueue(LoadPostProcessing);
+        loading.Enqueue(LoadAudio);
+        loading.Enqueue(FinishLoading);
+        loadingSteps = loading.Count;
+#if !ANDROID
+        // On Android the steps run one per frame instead (see Update), so the app keeps answering
+        // touches and keys while it loads: Android closes apps that stop answering for 5 seconds
+        while (loading.Count > 0) loading.Dequeue()();
+#endif
+    }
+
+    // Loading steps that have not run yet
+    private readonly Queue<Action> loading = new();
+    private int loadingSteps;
+    private bool loadingStepDrawn;
+
+    private void LoadAudio()
+    {
         try { audio = new GameAudio(); }
         catch (NoAudioHardwareException error)
         {
             audioUnavailable = true;
             Console.Error.WriteLine("Audio unavailable: " + error.Message);
         }
+    }
+
+    private void FinishLoading()
+    {
         savedGame = SaveGame.Read();
         if (previewEnding)
         {
@@ -273,6 +297,18 @@ internal sealed partial class AisGame : Game
 #if ANDROID
         FitBackBufferToScreen();
 #endif
+        if (loading.Count > 0)
+        {
+            // One step per drawn frame: after a slow step MonoGame runs extra updates to catch up,
+            // which would otherwise run the next steps without giving Android a turn in between
+            if (!loadingStepDrawn)
+            {
+                loading.Dequeue()();
+                loadingStepDrawn = true;
+            }
+            base.Update(gameTime);
+            return;
+        }
         float dt = Math.Min((float)gameTime.ElapsedGameTime.TotalSeconds, 0.05f);
         clock += dt;
         screenTime += dt;
@@ -503,6 +539,11 @@ internal sealed partial class AisGame : Game
 
     protected override void Draw(GameTime gameTime)
     {
+        if (loading.Count > 0)
+        {
+            DrawLoading();
+            return;
+        }
         GraphicsDevice.SetRenderTarget(canvas);
         GraphicsDevice.Clear(Ink);
         BeginCanvas(BlendState.AlphaBlend);
@@ -537,6 +578,24 @@ internal sealed partial class AisGame : Game
         presentArea = destination;
         PresentCanvas(destination);
         base.Draw(gameTime);
+    }
+
+    // A plain progress screen while the loading steps run, in the splash screen's colour
+    private void DrawLoading()
+    {
+        loadingStepDrawn = false;
+        GraphicsDevice.SetRenderTarget(null);
+        GraphicsDevice.Clear(Ink);
+        int width = GraphicsDevice.PresentationParameters.BackBufferWidth;
+        int height = GraphicsDevice.PresentationParameters.BackBufferHeight;
+        float scale = Math.Min(width / (float)Simulation.Width, height / (float)Simulation.Height);
+        var place = Matrix.CreateScale(scale) * Matrix.CreateTranslation((width - Simulation.Width * scale) / 2, (height - Simulation.Height * scale) / 2, 0);
+        float progress = 1 - loading.Count / (float)loadingSteps;
+        batch.Begin(blendState: BlendState.AlphaBlend, samplerState: SamplerState.PointClamp, transformMatrix: place);
+        art.Text("LOADING", 480, 254, 2, Muted, true);
+        art.Box(380, 284, 200, 4, Muted * 0.25f);
+        art.Box(380, 284, 200 * progress, 4, Gold);
+        batch.End();
     }
 
 

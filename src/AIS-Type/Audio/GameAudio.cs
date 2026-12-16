@@ -4,18 +4,18 @@ namespace AisType;
 
 internal sealed class GameAudio : IDisposable
 {
-    private readonly SoundEffect fire = MakeEffect(ArcadeEffect.Fire);
-    private readonly SoundEffect impact = MakeEffect(ArcadeEffect.Impact);
-    private readonly SoundEffect pickup = MakeEffect(ArcadeEffect.Pickup);
-    private readonly SoundEffect victory = MakeEffect(ArcadeEffect.Victory);
-    private readonly SoundEffect explosion = MakeEffect(ArcadeEffect.Explosion);
-    private readonly SoundEffect warning = MakeEffect(ArcadeEffect.Warning);
-    private readonly SoundEffect menu = MakeEffect(ArcadeEffect.Menu);
-    private readonly SoundEffect charge = MakeEffect(ArcadeEffect.Charge);
-    private readonly SoundEffect bossFire = MakeEffect(ArcadeEffect.BossFire);
-    private readonly SoundEffect missile = MakeEffect(ArcadeEffect.Missile);
+    private readonly SoundEffect fire;
+    private readonly SoundEffect impact;
+    private readonly SoundEffect pickup;
+    private readonly SoundEffect victory;
+    private readonly SoundEffect explosion;
+    private readonly SoundEffect warning;
+    private readonly SoundEffect menu;
+    private readonly SoundEffect charge;
+    private readonly SoundEffect bossFire;
+    private readonly SoundEffect missile;
     private SoundEffect? music;
-    private readonly SoundEffect bossMusic = MakeMusic(0, true);
+    private readonly SoundEffect bossMusic;
     private SoundEffectInstance? musicPlayer;
     private readonly SoundEffectInstance bossPlayer;
     private int level = -1;
@@ -24,10 +24,41 @@ internal sealed class GameAudio : IDisposable
 
     public GameAudio()
     {
+        // Synthesising every sound takes seconds on one phone core, long enough for
+        // Android to report the app as not responding, so the sounds are made side by side
+        Func<byte[]>[] jobs =
+        [
+            () => TrackerAudio.Effect(ArcadeEffect.Fire),
+            () => TrackerAudio.Effect(ArcadeEffect.Impact),
+            () => TrackerAudio.Effect(ArcadeEffect.Pickup),
+            () => TrackerAudio.Effect(ArcadeEffect.Victory),
+            () => TrackerAudio.Effect(ArcadeEffect.Explosion),
+            () => TrackerAudio.Effect(ArcadeEffect.Warning),
+            () => TrackerAudio.Effect(ArcadeEffect.Menu),
+            () => TrackerAudio.Effect(ArcadeEffect.Charge),
+            () => TrackerAudio.Effect(ArcadeEffect.BossFire),
+            () => TrackerAudio.Effect(ArcadeEffect.Missile),
+            () => TrackerAudio.Music(0, true),
+            () => TrackerAudio.Music(0, false),
+        ];
+        var pcm = new byte[jobs.Length][];
+        Parallel.For(0, jobs.Length, i => pcm[i] = jobs[i]());
+
+        fire = MakeSound(pcm[0]);
+        impact = MakeSound(pcm[1]);
+        pickup = MakeSound(pcm[2]);
+        victory = MakeSound(pcm[3]);
+        explosion = MakeSound(pcm[4]);
+        warning = MakeSound(pcm[5]);
+        menu = MakeSound(pcm[6]);
+        charge = MakeSound(pcm[7]);
+        bossFire = MakeSound(pcm[8]);
+        missile = MakeSound(pcm[9]);
+        bossMusic = MakeSound(pcm[10]);
         bossPlayer = bossMusic.CreateInstance();
         bossPlayer.IsLooped = true;
         bossPlayer.Volume = 0.55f;
-        SetLevel(0);
+        SetLevel(0, MakeSound(pcm[11]));
     }
 
     public void Fire() => fire.Play();
@@ -51,7 +82,11 @@ internal sealed class GameAudio : IDisposable
     public void SetLevel(int nextLevel)
     {
         if (level == nextLevel) return;
-        SoundEffect nextMusic = MakeMusic(nextLevel, false);
+        SetLevel(nextLevel, MakeSound(TrackerAudio.Music(nextLevel, false)));
+    }
+
+    private void SetLevel(int nextLevel, SoundEffect nextMusic)
+    {
         SoundEffectInstance nextPlayer = nextMusic.CreateInstance();
         nextPlayer.IsLooped = true;
         nextPlayer.Volume = muted ? 0 : 0.55f;
@@ -80,11 +115,8 @@ internal sealed class GameAudio : IDisposable
         }
     }
 
-    private static SoundEffect MakeMusic(int level, bool boss) =>
-        new(TrackerAudio.Music(level, boss), TrackerAudio.SampleRate, AudioChannels.Stereo);
-
-    private static SoundEffect MakeEffect(ArcadeEffect effect) =>
-        new(TrackerAudio.Effect(effect), TrackerAudio.SampleRate, AudioChannels.Stereo);
+    private static SoundEffect MakeSound(byte[] pcm) =>
+        new(pcm, TrackerAudio.SampleRate, AudioChannels.Stereo);
 
     public void Dispose()
     {
