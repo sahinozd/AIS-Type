@@ -32,7 +32,26 @@ public sealed class MainActivity : AndroidGameActivity
         game = new AisGame();
         SetContentView((View)game.Services.GetService(typeof(View))!);
         HideSystemBars();
+        // Back goes to the game, which decides what it means on each screen
+        if (OperatingSystem.IsAndroidVersionAtLeast(33))
+            OnBackInvokedDispatcher.RegisterOnBackInvokedCallback(0, new BackToGame(game));
         game.Run();
+    }
+
+    // Before Android 13 the system calls this for Back instead
+    public override void OnBackPressed() => game?.RequestBack();
+
+    private sealed class BackToGame(AisGame game) : Java.Lang.Object, Android.Window.IOnBackInvokedCallback
+    {
+        public void OnBackInvoked() => game.RequestBack();
+    }
+
+    // Back on the title screen finishes the activity. The process ends here, before MonoGame's own
+    // shutdown, which can hang; the run is already saved when each mission starts.
+    protected override void OnDestroy()
+    {
+        if (IsFinishing) Process.KillProcess(Process.MyPid());
+        base.OnDestroy();
     }
 
     // Android shows the bars again after a dialog, a notification pull-down or switching apps

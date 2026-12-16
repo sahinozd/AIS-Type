@@ -144,6 +144,24 @@ internal sealed partial class AisGame : Game
         Microsoft.Xna.Framework.Input.Touch.TouchPanel.DisplayHeight = height;
         Console.WriteLine($"AIS-Type view {width}x{height}, back buffer {GraphicsDevice.PresentationParameters.BackBufferWidth}x{GraphicsDevice.PresentationParameters.BackBufferHeight}");
     }
+
+    // Back during a mission returns to the title screen. The run is saved as each mission after
+    // the first starts, so "continue" there picks it up again at the start of that mission.
+    private void LeaveMission()
+    {
+        audio?.SetBoss(false);
+        warnedBoss = false;
+        ChangeScreen(Screen.Title);
+    }
+
+    // Exit() would shut the game down from inside its own frame, which can deadlock with the
+    // activity's shutdown and freeze the app (Android's "not responding" dialog). Instead the
+    // activity is finished from Android's UI thread, and MainActivity ends the process.
+    private static void CloseApp()
+    {
+        var activity = Activity;
+        activity?.RunOnUiThread(activity.FinishAndRemoveTask);
+    }
 #endif
 
     protected override void LoadContent()
@@ -414,23 +432,21 @@ internal sealed partial class AisGame : Game
                     ContinueSavedGame(save);
                 }
 #if ANDROID
-                // Back on the title screen leaves the game, as Android players expect.
-                // Exit() would shut the game down from its own loop thread, which can
-                // deadlock with the activity's shutdown and freeze the app (an ANR dialog).
-                // Instead the UI thread sends the app to the background, which is what
-                // Android 12 and later do on their own when Back reaches a launcher activity.
-                else if (Pressed(keys, Keys.Escape))
-                {
-                    var activity = Activity;
-                    activity?.RunOnUiThread(() => activity.MoveTaskToBack(true));
-                }
+                // Back on the title screen closes the game, as Android players expect
+                else if (Pressed(keys, Keys.Escape)) CloseApp();
 #endif
                 break;
             case Screen.Intro:
+#if ANDROID
+                if (Pressed(keys, Keys.Escape)) { LeaveMission(); break; }
+#endif
                 if (screenTime >= 12 || (screenTime > 1 && (Pressed(keys, Keys.Enter) || Pressed(keys, Keys.Space))))
                     ChangeScreen(Screen.Briefing);
                 break;
             case Screen.Briefing:
+#if ANDROID
+                if (Pressed(keys, Keys.Escape)) { LeaveMission(); break; }
+#endif
                 if (Pressed(keys, Keys.Enter) || Pressed(keys, Keys.Space))
                 {
                     if (!muted) audio?.Menu();
@@ -438,7 +454,13 @@ internal sealed partial class AisGame : Game
                 }
                 break;
             case Screen.Playing:
+#if ANDROID
+                // Back leaves the mission for the title screen; the pause button pauses
+                if (Pressed(keys, Keys.Escape)) { LeaveMission(); break; }
+                if (Pressed(keys, Keys.P))
+#else
                 if (Pressed(keys, Keys.Escape) || Pressed(keys, Keys.P))
+#endif
                 {
                     ChangeScreen(Screen.Paused);
                     break;
@@ -491,7 +513,12 @@ internal sealed partial class AisGame : Game
                 if (simulation.Phase == Phase.Defeat) { audio?.SetBoss(false); if (!muted) audio?.Warning(); ChangeScreen(Screen.GameOver); }
                 break;
             case Screen.Paused:
+#if ANDROID
+                if (Pressed(keys, Keys.Escape)) { LeaveMission(); break; }
+                if (Pressed(keys, Keys.P)) ChangeScreen(Screen.Playing);
+#else
                 if (Pressed(keys, Keys.Escape) || Pressed(keys, Keys.P)) ChangeScreen(Screen.Playing);
+#endif
                 break;
             case Screen.Deployment:
                 // The finale has no rescue: it plays the shorter Open Terrormetry destruction scene

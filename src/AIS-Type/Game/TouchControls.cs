@@ -35,14 +35,24 @@ internal sealed partial class AisGame
     private Vector2 touchMovement;
     private bool chargeHeld;
 
+#if ANDROID
+    // Set from Android's UI thread when Back is pressed, read once by the next frame
+    private int backRequested;
+
+    // Since Android 13 the system hands Back to the activity rather than to the game view as a key,
+    // and on its own would close the activity, so MainActivity passes it on here
+    internal void RequestBack() => Interlocked.Exchange(ref backRequested, 1);
+#endif
+
     // Returns the keyboard state with this frame's touches and Back press added as virtual keys
     private KeyboardState ReadInput()
     {
         KeyboardState keyboard = Keyboard.GetState();
         var keys = new List<Keys>(keyboard.GetPressedKeys());
 #if ANDROID
-        // Back arrives as a game pad button, and on some devices also as a key
-        if (GamePad.GetState(PlayerIndex.One).Buttons.Back == ButtonState.Pressed || keys.Contains(Keys.Back)) keys.Add(Keys.Escape);
+        // Back arrives from MainActivity (see RequestBack), or on older devices as a game pad button or key
+        bool back = Interlocked.Exchange(ref backRequested, 0) == 1;
+        if (back || GamePad.GetState(PlayerIndex.One).Buttons.Back == ButtonState.Pressed || keys.Contains(Keys.Back)) keys.Add(Keys.Escape);
 #else
         if (keys.Count > 0) touchMode = false;
 #endif
