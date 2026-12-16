@@ -34,13 +34,17 @@ The first build restores MonoGame from NuGet. The game opens in a resizable wind
 
 ### Android
 
-The same game also builds for Android phones and tablets (Android 6.0 or newer). It runs full screen in landscape with touch controls. Install the .NET Android workload once with `dotnet workload install android`, then build the APK:
+The same game also runs on Android phones and tablets (Android 6.0 or newer), full screen in landscape with touch controls. Each release also includes `AIS-Type-android.apk`: download it on the phone and open it. Android asks once whether to allow installs from your browser or file manager.
+
+To build it yourself, install the .NET Android workload once with `dotnet workload install android`, then build the APK:
 
 ```powershell
 dotnet build .\src\AIS-Type.Android -c Release
 ```
 
 The signed APK is written to `src\AIS-Type.Android\bin\Release\net10.0-android\com.sahinozd.aistype-Signed.apk`. To install it on a phone with USB debugging enabled, run `adb install -r` with that path. You can also deploy straight to a connected phone or an emulator with `dotnet build .\src\AIS-Type.Android -t:Run`.
+
+The release workflow signs the APK with a keystore kept in three repository secrets: `ANDROID_KEYSTORE_BASE64` (the keystore file, base64-encoded), `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Every release must be signed with the same key, or Android refuses to install it over the previous one. Without these secrets the workflow still builds an APK, but signs it with a throwaway debug key.
 
 ## Controls
 
