@@ -32,6 +32,8 @@ You can also open `AIS-Type.slnx` in Visual Studio or VS Code.
 
 The first build restores MonoGame from NuGet. The game opens in a resizable window. F11 toggles fullscreen.
 
+Each release also includes `AIS-Type-win-x64.msix`, the package for the Microsoft Store. `Tools/BuildMsix.ps1` builds it from a published folder, using the Store identity in `Artwork/Store/Identity.props`; the Store signs it on submission. The Store listing texts are in `Artwork/Store/listing.md` and the privacy policy is in [PRIVACY.md](PRIVACY.md).
+
 ### Android
 
 The same game also runs on Android phones and tablets (Android 6.0 or newer), full screen in landscape with touch controls. Each release also includes `AIS-Type-android.apk`: download it on the phone and open it. Android asks once whether to allow installs from your browser or file manager.

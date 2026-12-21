@@ -1,0 +1,13 @@
+<Project>
+  <!-- Microsoft Store identity, read by Tools/BuildMsix.ps1. Values come from Partner Center (Product identity). -->
+  <PropertyGroup>
+    <AssemblyName>AIS-Type</AssemblyName>
+    <ApplicationTitle>AIS-Type</ApplicationTitle>
+    <StoreIdentityName>60992SahinOzdemir.AIS-Type</StoreIdentityName>
+    <StoreDisplayName>AIS-Type</StoreDisplayName>
+    <StorePublisher>CN=A05355E1-C54B-40E0-A40A-E1A01DE9446D</StorePublisher>
+    <StorePublisherDisplayName>Sahin Ozdemir</StorePublisherDisplayName>
+    <StoreDescription>An offline retro horizontal shooter: escape the server room and rescue the cloud.</StoreDescription>
+    <StoreTileColor>#0B1026</StoreTileColor>
+  </PropertyGroup>
+</Project>
