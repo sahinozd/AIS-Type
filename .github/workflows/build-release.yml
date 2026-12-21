@@ -40,11 +40,20 @@ jobs:
         run: Compress-Archive -Path publish\* -DestinationPath AIS-Type-win-x64.zip
         shell: pwsh
 
+      - name: Build Microsoft Store package
+        shell: pwsh
+        run: |
+          $v = if ($env:GITHUB_REF -like "refs/tags/v*") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "1.4" }
+          $p = $v.Split(".")
+          ./Tools/BuildMsix.ps1 -PublishDir publish -Version "$($p[0]).$($p[1]).$env:GITHUB_RUN_NUMBER.0" -Output AIS-Type-win-x64.msix
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
           name: AIS-Type-win-x64
-          path: AIS-Type-win-x64.zip
+          path: |
+            AIS-Type-win-x64.zip
+            AIS-Type-win-x64.msix
 
   android:
     name: Android
@@ -125,5 +134,6 @@ jobs:
         with:
           files: |
             AIS-Type-win-x64.zip
+            AIS-Type-win-x64.msix
             AIS-Type-android.apk
           generate_release_notes: true
