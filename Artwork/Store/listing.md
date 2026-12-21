@@ -32,6 +32,10 @@ This is a fan-made game. It does not use real cloud services, does not need an a
 
 shooter, shmup, retro, arcade, space, spaceship, cloud, integration
 
+## Screenshots
+
+`screenshot-01.png` to `screenshot-06.png` in this folder (1920x1080), taken from the v1.1 gameplay video: laser fire, terrain run, boss warning, boss fight, boss defeated and resource rescue.
+
 ## Category
 
 Games > Action & adventure
