@@ -111,11 +111,25 @@ jobs:
       - name: Name the APK
         run: cp src/AIS-Type.Android/bin/Release/net10.0-android/com.sahinozd.aistype-Signed.apk AIS-Type-android.apk
 
+      # Google Play takes an App Bundle, not an APK. It is signed with the same key and gets the
+      # same version code as the APK, so Play installs and GitHub APK installs can update each other.
+      - name: Build the App Bundle for Google Play
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: >
+          dotnet publish $PROJECT -c Release -o aab -p:AndroidPackageFormat=aab -p:AndroidSdkDirectory="$ANDROID_HOME"
+          -p:ApplicationDisplayVersion=$VERSION -p:ApplicationVersion=${{ github.run_number }} $SIGNING
+
+      - name: Name the App Bundle
+        run: cp aab/*-Signed.aab AIS-Type-googleplay.aab
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
           name: AIS-Type-android
-          path: AIS-Type-android.apk
+          path: |
+            AIS-Type-android.apk
+            AIS-Type-googleplay.aab
 
   # One release for both platforms, created once both packages are built
   release:
@@ -136,4 +150,5 @@ jobs:
             AIS-Type-win-x64.zip
             AIS-Type-win-x64.msix
             AIS-Type-android.apk
+            AIS-Type-googleplay.aab
           generate_release_notes: true
