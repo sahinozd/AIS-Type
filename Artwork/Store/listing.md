@@ -12,7 +12,7 @@ the game uses them only inside, as part of its story.
 
 AIS-Type
 
-Google Play allows 30 characters, so the longer title fits too: **AIS-Type: Cloud Rescue** (22).
+The same name on both stores. On Google Play too, the app name is just **AIS-Type**, without the "Cloud Rescue" subtitle.
 
 ## Short Description
 
