@@ -36,7 +36,7 @@ Each release also includes `AIS-Type-win-x64.msix`, the package for the Microsof
 
 ### Android
 
-The same game also runs on Android phones and tablets (Android 6.0 or newer), full screen in landscape with touch controls. Each release also includes `AIS-Type-android.apk`: download it on the phone and open it. Android asks once whether to allow installs from your browser or file manager.
+The same game also runs on Android phones and tablets (Android 7.0 or newer), full screen in landscape with touch controls. Each release also includes `AIS-Type-android.apk`: download it on the phone and open it. Android asks once whether to allow installs from your browser or file manager.
 
 To build it yourself, install the .NET Android workload once with `dotnet workload install android`, then build the APK:
 

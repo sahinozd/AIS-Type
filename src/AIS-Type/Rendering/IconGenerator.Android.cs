@@ -201,6 +201,37 @@ internal static partial class IconGenerator
         return image;
     }
 
+    // The Google Play Games on PC logo: 600x400, transparent, which Play centres over the feature
+    // graphic to make the game card. Invoked with: --make-play-logo <output png>
+    public static void RunPlayLogo(string path)
+    {
+        const int width = 600, height = 400, titleScale = 11, subtitleScale = 5, gap = 26;
+        var image = new Color[height][];
+        for (int y = 0; y < height; y++) image[y] = new Color[width];
+
+        int titleTop = (height - (7 * titleScale + gap + 7 * subtitleScale)) / 2;
+        int subtitleTop = titleTop + 7 * titleScale + gap;
+        // A dark outline and drop shadow keep the white title readable over the busy feature graphic
+        DrawOutlinedText(image, "AIS-TYPE", width / 2, titleTop, titleScale, TitleWhite, outline: 5, shadow: 6);
+        DrawOutlinedText(image, "CLOUD RESCUE", width / 2, subtitleTop, subtitleScale, Gold, outline: 4, shadow: 4);
+
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        WritePng(path, image);
+        Console.WriteLine("Google Play Games on PC logo written to " + path);
+    }
+
+    private static void DrawOutlinedText(Color[][] image, string text, int centerX, int top, int scale, Color color, int outline, int shadow)
+    {
+        // The outline is the text stamped in a disc around itself; the shadow drags that disc down and right
+        var offsets = new HashSet<(int, int)>();
+        for (int s = 0; s <= shadow; s++)
+            for (int dy = -outline; dy <= outline; dy++)
+                for (int dx = -outline; dx <= outline; dx++)
+                    if (dx * dx + dy * dy <= outline * outline) offsets.Add((dx + s, dy + s));
+        foreach ((int dx, int dy) in offsets) DrawText(image, text, centerX + dx, top + dy, scale, Ink);
+        DrawText(image, text, centerX, top, scale, color);
+    }
+
     private static void DrawText(Color[][] image, string text, int centerX, int top, int scale, Color color)
     {
         int x = centerX - PixelArt.Measure(text, scale) / 2;
