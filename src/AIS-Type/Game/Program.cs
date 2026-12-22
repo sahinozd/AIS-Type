@@ -23,6 +23,14 @@ internal static class Program
             return;
         }
 
+        if (args.Contains("--make-play-logo"))
+        {
+            // Optional file after the flag, otherwise the Play artwork folder seen from the repository root
+            string? target = args.SkipWhile(a => a != "--make-play-logo").Skip(1).FirstOrDefault();
+            IconGenerator.RunPlayLogo(Path.GetFullPath(target ?? Path.Combine("Artwork", "Store", "GooglePlay", "pc-logo-600x400.png")));
+            return;
+        }
+
         using var game = new AisGame(args.Contains("--smoke-test"), args.Contains("--ending"), args.Contains("--finale"), args.Contains("--bosses"));
         game.Run();
     }

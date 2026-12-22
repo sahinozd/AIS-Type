@@ -65,8 +65,14 @@ Google Play (files in [GooglePlay](GooglePlay)):
 
 - App icon (512x512): `GooglePlay/icon-512.png`, `../AppIconMaster.png` doubled with nearest-neighbor
   scaling so the pixel art stays sharp.
-- Feature graphic (1024x500): `GooglePlay/feature-graphic.png`, cropped from the boss fight in
-  `screenshot-04.png`.
+- Feature graphic (1024x500, 24-bit PNG without alpha, as Play requires): `GooglePlay/feature-graphic.png`,
+  cropped from the boss fight in `screenshot-04.png`.
+- Google Play Games on PC logo (600x400, transparent PNG): `GooglePlay/pc-logo-600x400.png`. Play
+  centres it over the feature graphic to make the game card. Made with
+  `dotnet run --project src/AIS-Type -- --make-play-logo`: the title in the game's pixel font, with a dark
+  outline so it stays readable over the boss fight.
+- Tablet and Chromebook screenshots: the same six screenshots (16:9, 1920x1080, within Play's
+  1080-7680 px rule for large screens).
 - Phone screenshots: `screenshot-01.png` to `screenshot-06.png` in this folder. They are 16:9, which
   Play accepts. Play refuses other ratios, such as 5:3 or 16:10.
 
