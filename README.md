@@ -1,6 +1,6 @@
 # AIS-Type: Cloud Rescue
 
-[![Ko-fi](https://img.shields.io/badge/Support%20me%20on-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/sahinozd)
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/sahinozd)
 
 An offline, full-color retro horizontal shooter about an integration developer escaping a fictional BizTalk server room and rescuing an Azure integration platform. Built with MonoGame for Windows. No Azure account is needed and the game does not create or modify real Azure resources.
 
